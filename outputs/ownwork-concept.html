@@ -1,0 +1,211 @@
+<style>
+#ownwork-concept{color-scheme:light dark;--ow-bg:light-dark(#fafbf9,#181d1b);--ow-surface:light-dark(#ffffff,#222925);--ow-ink:light-dark(#202c26,#e5eee8);--ow-sub:light-dark(#627168,#a8b8ad);--ow-line:light-dark(#dfe7e0,#3b4840);--ow-soft:light-dark(#edf2ec,#2b352f);--ow-green:light-dark(#226247,#9cdbb3);--ow-tint:light-dark(#e5f1e6,#283e31);--ow-warn:light-dark(#7e581c,#efd093);--ow-wash:light-dark(#f7efdf,#3c3527);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ow-ink)}
+#ownwork-concept *{box-sizing:border-box}
+#ownwork-concept [hidden]{display:none!important}
+#ownwork-concept .ow-stage{min-height:738px;padding:28px 12px 30px;display:flex;align-items:flex-start;justify-content:center}
+#ownwork-concept .ow-window{background:var(--ow-bg);border:1px solid var(--ow-line);border-radius:20px;box-shadow:0 16px 44px light-dark(#20372a12,#00000030);width:390px;max-width:100%;overflow:hidden}
+#ownwork-concept .ow-review{width:620px}
+#ownwork-concept .ow-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 20px;border-bottom:1px solid var(--ow-line)}
+#ownwork-concept .ow-brand{display:flex;align-items:center;gap:8px;font-weight:650;letter-spacing:-.4px}
+#ownwork-concept .ow-brand i{width:18px;height:18px;color:var(--ow-green)}
+#ownwork-concept .ow-demo{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--ow-sub)}
+#ownwork-concept .ow-content{padding:20px}
+#ownwork-concept .ow-eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--ow-sub);font-weight:600}
+#ownwork-concept .ow-title{font-size:18px;font-weight:600;letter-spacing:-.45px;margin:5px 0 3px;line-height:1.3}
+#ownwork-concept .ow-sub{color:var(--ow-sub);font-size:12px}
+#ownwork-concept .ow-tabs{display:flex;gap:4px;padding:4px;background:var(--ow-soft);border-radius:10px;margin:19px 0}
+#ownwork-concept button,#ownwork-concept textarea{font:inherit}
+#ownwork-concept button{cursor:inherit}
+#ownwork-concept .ow-tab{flex:1;background:transparent;border:0;border-radius:7px;padding:7px;color:var(--ow-sub);font-size:12px;font-weight:500}
+#ownwork-concept .ow-tab[aria-selected=true]{background:var(--ow-surface);color:var(--ow-ink);box-shadow:0 1px 3px light-dark(#22332212,#00000024)}
+#ownwork-concept .ow-scoreline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 17px}
+#ownwork-concept .ow-score{font-size:54px;line-height:1;letter-spacing:-3px;font-weight:550;font-variant-numeric:tabular-nums}
+#ownwork-concept .ow-score span{font-size:17px;color:var(--ow-sub);font-weight:400;letter-spacing:0}
+#ownwork-concept .ow-score-label{font-weight:550;margin-bottom:7px}
+#ownwork-concept .ow-pill{display:inline-block;border-radius:6px;padding:3px 7px;background:var(--ow-tint);color:var(--ow-green);font-size:11px}
+#ownwork-concept .ow-rubric{display:grid;gap:10px;margin-bottom:15px}
+#ownwork-concept .ow-rubric-row{display:grid;grid-template-columns:97px 1fr 42px;align-items:center;gap:9px;font-size:12px}
+#ownwork-concept .ow-track{height:5px;border-radius:5px;background:var(--ow-soft);overflow:hidden}
+#ownwork-concept .ow-fill{height:100%;background:var(--ow-green);border-radius:5px;opacity:.76}
+#ownwork-concept .ow-points{text-align:right;color:var(--ow-sub);font-variant-numeric:tabular-nums}
+#ownwork-concept .ow-nudge{background:var(--ow-wash);border-radius:11px;padding:13px 14px;margin:17px 0 14px;color:var(--ow-ink)}
+#ownwork-concept .ow-nudge-label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ow-warn);margin-bottom:5px;font-weight:600}
+#ownwork-concept .ow-nudge p{margin:0;font-size:13px}
+#ownwork-concept .ow-action{width:100%;border:0;border-radius:9px;background:var(--ow-ink);color:var(--ow-bg);padding:11px 14px;font-size:13px;font-weight:550;text-align:center}
+#ownwork-concept .ow-quiet{border:1px solid var(--ow-line);border-radius:8px;background:var(--ow-surface);color:var(--ow-ink);padding:8px 12px;font-size:12px}
+#ownwork-concept .ow-link{border:0;background:transparent;color:var(--ow-green);padding:5px 0;font-size:12px;text-align:left}
+#ownwork-concept .ow-footer{border-top:1px solid var(--ow-line);padding:12px 20px;display:flex;gap:7px;align-items:center;color:var(--ow-sub);font-size:11px}
+#ownwork-concept .ow-footer i{width:13px;height:13px}
+#ownwork-concept .ow-evidence{border-top:1px solid var(--ow-line);padding-top:11px;margin-top:14px;font-size:12px;color:var(--ow-sub)}
+#ownwork-concept summary{color:var(--ow-sub);font-size:12px}
+#ownwork-concept details p{margin:8px 0 0;font-size:12px;color:var(--ow-sub)}
+#ownwork-concept .ow-stats{display:flex;gap:22px;padding:10px 0 13px;margin-bottom:10px;border-bottom:1px solid var(--ow-line)}
+#ownwork-concept .ow-number{font-size:23px;letter-spacing:-.6px;font-weight:550;font-variant-numeric:tabular-nums}
+#ownwork-concept .ow-history-button{width:100%;border:0;border-bottom:1px solid var(--ow-line);background:transparent;color:var(--ow-ink);padding:13px 0;text-align:left;display:flex;gap:10px;align-items:center;justify-content:space-between}
+#ownwork-concept .ow-history-button[aria-pressed=true]{color:var(--ow-green)}
+#ownwork-concept .ow-history-title{display:block;font-size:13px;font-weight:550}
+#ownwork-concept .ow-history-button small{font-size:11px;color:var(--ow-sub)}
+#ownwork-concept .ow-history-score{font-size:18px;font-variant-numeric:tabular-nums}
+#ownwork-concept .ow-history-detail{font-size:13px;margin:17px 0 0}
+#ownwork-concept .ow-token-row{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:11px 0;border-bottom:1px solid var(--ow-line)}
+#ownwork-concept .ow-big{font-size:39px;letter-spacing:-1.6px;line-height:1.2;font-variant-numeric:tabular-nums;margin-top:8px}
+#ownwork-concept .ow-form{margin-top:14px}
+#ownwork-concept .ow-form label{display:block;font-size:12px;margin-bottom:7px}
+#ownwork-concept textarea{width:100%;resize:vertical;min-height:88px;border:1px solid var(--ow-line);background:var(--ow-surface);color:var(--ow-ink);border-radius:8px;padding:10px;font-size:13px}
+#ownwork-concept .ow-form-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:7px}
+#ownwork-concept .ow-status{font-size:12px;color:var(--ow-green);margin-top:10px;min-height:18px}
+#ownwork-concept .ow-review-top{display:flex;justify-content:space-between;align-items:center;gap:15px;padding-bottom:17px;border-bottom:1px solid var(--ow-line)}
+#ownwork-concept .ow-review-score{text-align:right;flex-shrink:0}
+#ownwork-concept .ow-review-score strong{font-size:30px;font-weight:550;letter-spacing:-1px}
+#ownwork-concept .ow-review-grid{display:grid;grid-template-columns:1fr 175px;gap:24px;margin-top:20px}
+#ownwork-concept .ow-timeline{list-style:none;margin:10px 0 0;padding:0}
+#ownwork-concept .ow-timeline li{position:relative;padding:0 0 17px 22px;border-left:1px solid var(--ow-line);margin-left:5px}
+#ownwork-concept .ow-timeline li:last-child{padding-bottom:0;border-left-color:transparent}
+#ownwork-concept .ow-timeline li:before{content:"";position:absolute;width:9px;height:9px;border-radius:50%;left:-5px;top:5px;background:var(--ow-green);box-shadow:0 0 0 4px var(--ow-bg)}
+#ownwork-concept .ow-time{font-size:11px;color:var(--ow-sub);font-variant-numeric:tabular-nums}
+#ownwork-concept .ow-event{font-size:13px;font-weight:550}
+#ownwork-concept .ow-check{display:flex;align-items:flex-start;gap:8px;font-size:12px;padding:9px 0;border-bottom:1px solid var(--ow-line)}
+#ownwork-concept input[type=checkbox]{accent-color:var(--ow-green);margin:3px 0 0;width:14px;height:14px;flex-shrink:0}
+#ownwork-concept .ow-check span{display:block}
+#ownwork-concept .ow-check small{display:block;color:var(--ow-sub);font-size:11px;margin-top:2px}
+#ownwork-concept .ow-review-bottom{border-top:1px solid var(--ow-line);padding-top:14px;margin-top:20px}
+#ownwork-concept .ow-inline-row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+@media(max-width:520px){#ownwork-concept .ow-stage{min-height:950px;padding:18px 0 26px}#ownwork-concept .ow-review-grid{grid-template-columns:1fr;gap:20px}#ownwork-concept .ow-review-top{align-items:flex-start}#ownwork-concept .ow-content{padding:17px}#ownwork-concept .ow-head{padding:15px 17px}#ownwork-concept .ow-title{font-size:17px}}
+@media(pointer:coarse){#ownwork-concept button,#ownwork-concept summary{min-height:44px}#ownwork-concept .ow-check{min-height:44px}#ownwork-concept textarea{font-size:16px}}
+</style>
+<div id="ownwork-concept">
+<div class="viz-carousel viz-dotted-background" aria-label="Ownwork app concepts">
+<section data-variant="Desk widget" aria-label="Compact desktop widget">
+<div class="ow-stage">
+<article class="ow-window" id="ow-desk" aria-label="Ownwork desk widget">
+<header class="ow-head"><div class="ow-brand"><i data-lucide="fingerprint" aria-hidden="true"></i>ownwork</div><span class="ow-demo">Sample data</span></header>
+<div class="ow-content">
+<div class="ow-eyebrow">Current session · 29 min</div>
+<h2 class="ow-title">Fix duplicate checkout</h2>
+<div class="ow-sub">storefront / payments · AI-assisted</div>
+<div class="ow-tabs" role="tablist" aria-label="Session views">
+<button class="ow-tab cursor-interaction" id="ow-tab-session" type="button" role="tab" aria-selected="true" aria-controls="ow-panel-session" data-tab="session">Session</button>
+<button class="ow-tab cursor-interaction" id="ow-tab-history" type="button" role="tab" aria-selected="false" aria-controls="ow-panel-history" data-tab="history">History</button>
+<button class="ow-tab cursor-interaction" id="ow-tab-tokens" type="button" role="tab" aria-selected="false" aria-controls="ow-panel-tokens" data-tab="tokens">Tokens</button>
+</div>
+<div id="ow-panel-session" role="tabpanel" aria-labelledby="ow-tab-session">
+<div class="ow-scoreline"><div><div class="ow-score-label">Ownership</div><span class="ow-pill">Provisional · 2 gaps</span></div><div class="ow-score">76<span> /100</span></div></div>
+<div class="ow-rubric" aria-label="Illustrative ownership score breakdown">
+<div class="ow-rubric-row"><span>Problem framing</span><div class="ow-track"><div class="ow-fill" style="width:80%"></div></div><span class="ow-points">16/20</span></div>
+<div class="ow-rubric-row"><span>Understanding</span><div class="ow-track"><div class="ow-fill" style="width:66.667%"></div></div><span class="ow-points">20/30</span></div>
+<div class="ow-rubric-row"><span>Verification</span><div class="ow-track"><div class="ow-fill" style="width:80%"></div></div><span class="ow-points">28/35</span></div>
+<div class="ow-rubric-row"><span>Token efficiency</span><div class="ow-track"><div class="ow-fill" style="width:80%"></div></div><span class="ow-points">12/15</span></div>
+</div>
+<details><summary class="cursor-interaction">What counts toward this?</summary><p>Your initial hypothesis, explanation in your own words, reviewed changes, and relevant checks. Activity signals are estimates; they cannot prove understanding. Longer sessions earn no extra points.</p></details>
+<div class="ow-nudge"><div class="ow-nudge-label">Before you ship</div><p>What happens if two checkout requests arrive at the same time?</p></div>
+<button class="ow-action cursor-interaction" type="button" id="ow-reflect-open" aria-expanded="false" aria-controls="ow-reflect-form">Explain it in my words</button>
+<form class="ow-form" id="ow-reflect-form" hidden>
+<label for="ow-reflection">Explain the failure mode and how you checked it.</label>
+<textarea id="ow-reflection" placeholder="The race happens when…" maxlength="1200" required></textarea>
+<div class="ow-form-actions"><span class="ow-sub">Self-reported evidence</span><button class="ow-quiet cursor-interaction" type="submit">Save note</button></div>
+</form>
+<div id="ow-reflect-status" class="ow-status" role="status" hidden></div>
+<div class="ow-evidence">22 min active review <span aria-hidden="true">·</span> 7 min AI runtime<br><span style="font-size:11px">Review time is estimated; these can overlap.</span></div>
+</div>
+<div id="ow-panel-history" role="tabpanel" aria-labelledby="ow-tab-history" hidden>
+<div class="ow-stats"><div><div class="ow-number">3</div><div class="ow-sub">sessions today</div></div><div><div class="ow-number">68.2k</div><div class="ow-sub">total tokens</div></div></div>
+<button class="ow-history-button cursor-interaction" data-history="checkout" aria-pressed="true" type="button"><span><span class="ow-history-title">Fix duplicate checkout</span><small>Now · 29 min · 23.6k tokens</small></span><span class="ow-history-score">76</span></button>
+<button class="ow-history-button cursor-interaction" data-history="cache" aria-pressed="false" type="button"><span><span class="ow-history-title">Trace stale cache entries</span><small>11:10 am · 41 min · 31.2k tokens</small></span><span class="ow-history-score">88</span></button>
+<button class="ow-history-button cursor-interaction" data-history="types" aria-pressed="false" type="button"><span><span class="ow-history-title">Clean up API types</span><small>9:45 am · 18 min · 13.4k tokens</small></span><span class="ow-history-score">64</span></button>
+<p class="ow-history-detail" id="ow-history-detail" aria-live="polite">Checkout: tests passed. Concurrency explanation and manual diff review are still missing.</p>
+<div class="ow-evidence">History connects each AI session to your notes, edits, and checks.</div>
+</div>
+<div id="ow-panel-tokens" role="tabpanel" aria-labelledby="ow-tab-tokens" hidden>
+<div class="ow-eyebrow">This session · 6 requests</div><div class="ow-big">23.6k</div><div class="ow-sub">total tokens</div>
+<div style="margin-top:16px"><div class="ow-token-row"><span>Input</span><span>18.4k</span></div><div class="ow-token-row"><span>Output</span><span>5.2k</span></div><div class="ow-token-row"><span>Repeated input, estimated</span><span>3.1k</span></div></div>
+<div class="ow-nudge"><div class="ow-nudge-label">One useful change</div><p>You sent the same large file three times. Try the relevant function and the failing test next time.</p></div>
+<div class="ow-evidence">Optimize avoidable repetition. Extra context can still be useful when it improves the result.</div>
+</div>
+</div>
+<footer class="ow-footer"><i data-lucide="shield-check" aria-hidden="true"></i>Private by default · capture is opt-in</footer>
+</article>
+</div>
+</section>
+<section data-variant="Session review" aria-label="Expanded session review">
+<div class="ow-stage">
+<article class="ow-window ow-review" id="ow-review" aria-label="Ownwork expanded session review">
+<header class="ow-head"><div class="ow-brand"><i data-lucide="fingerprint" aria-hidden="true"></i>ownwork <span class="ow-sub" style="font-weight:400;letter-spacing:0">/ session review</span></div><span class="ow-demo">Sample data</span></header>
+<div class="ow-content">
+<div class="ow-review-top"><div><div class="ow-eyebrow">Today · 2:05–2:34 pm</div><h2 class="ow-title">Fix duplicate checkout</h2><div class="ow-sub">6 AI requests · 23.6k tokens · 3 files changed</div></div><div class="ow-review-score"><strong>76</strong><span class="ow-sub">/100</span><div class="ow-sub">Ownership · provisional</div></div></div>
+<div class="ow-review-grid">
+<div><div class="ow-eyebrow">How the work happened</div>
+<ol class="ow-timeline">
+<li><div class="ow-time">2:05 pm · Your hypothesis</div><div class="ow-event">“Retrying may create a second charge.”</div><div class="ow-sub">Your note · self-reported</div></li>
+<li><div class="ow-time">2:08 pm · AI assistance</div><div class="ow-event">Suggested an idempotency key</div><div class="ow-sub">Proposal linked to the change</div></li>
+<li><div class="ow-time">2:14 pm · Your revision</div><div class="ow-event">Moved the guard into a transaction</div><div class="ow-sub">Edit observed · intent unconfirmed</div></li>
+<li><div class="ow-time">2:28 pm · Verification</div><div class="ow-event">Retry regression test passed</div><div class="ow-sub">Test result observed</div></li>
+<li><div class="ow-time">2:34 pm · Evidence gap</div><div class="ow-event">Concurrency still unexplained</div><div class="ow-sub">Add your reasoning before shipping</div></li>
+</ol>
+</div>
+<aside><div class="ow-eyebrow">Shipping checks</div>
+<div class="ow-check"><i data-lucide="circle-check" aria-hidden="true" style="width:16px;height:16px;color:var(--ow-green);margin-top:2px;flex-shrink:0"></i><span>Regression test passed<small>Observed in test output</small></span></div>
+<label class="ow-check cursor-interaction"><input type="checkbox" id="ow-diff-check"><span>I reviewed all 3 file diffs<small>Self-reported</small></span></label>
+<label class="ow-check cursor-interaction"><input type="checkbox" id="ow-race-check"><span>I checked concurrent requests<small>Self-reported</small></span></label>
+<div class="ow-status" id="ow-check-status" role="status">1 of 3 checks evidenced</div>
+<div class="ow-sub" style="font-size:11px;margin-top:9px">A passing test is evidence, not a guarantee of code quality.</div>
+</aside>
+</div>
+<div class="ow-review-bottom"><div class="ow-inline-row"><span class="ow-sub">22 min estimated active review · 7 min AI runtime</span><button class="ow-quiet cursor-interaction" id="ow-review-note" type="button" aria-expanded="false" aria-controls="ow-review-note-area">Add a reflection</button></div>
+<div id="ow-review-note-area" class="ow-form" hidden><label for="ow-review-reflection">What did you learn or change your mind about?</label><textarea id="ow-review-reflection" maxlength="1200" placeholder="I initially thought…"></textarea><div class="ow-sub" style="margin-top:6px">Draft kept in this preview.</div></div>
+</div>
+</div>
+<footer class="ow-footer"><i data-lucide="lock-keyhole" aria-hidden="true"></i>Your evidence, your history · no team leaderboard</footer>
+</article>
+</div>
+</section>
+</div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('ownwork-concept');
+const tabs=[...root.querySelectorAll('[data-tab]')];
+const historyButtons=[...root.querySelectorAll('[data-history]')];
+const descriptions={checkout:'Checkout: tests passed. Concurrency explanation and manual diff review are still missing.',cache:'Cache: you recorded a hypothesis, rejected an AI suggestion, and checked the fix against the original reproduction.',types:'API types: generated changes were applied. There is no recorded explanation or test result yet.'};
+let state={tab:'session',history:'checkout',reflection:'',reflectionOpen:false,reflectionSaved:false,diff:false,race:false,reviewNote:'',reviewOpen:false};
+function merge(saved){if(!saved||typeof saved!=='object')return;state={...state,...saved};if(!['session','history','tokens'].includes(state.tab))state.tab='session';if(!descriptions[state.history])state.history='checkout';}
+merge(window.openai?.widgetState?.privateContent);
+function persist(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{view:state.tab,session:state.history,reviewChecks:{diffReviewed:state.diff,concurrencyChecked:state.race}},privateContent:state}).catch(()=>{});}
+function render(){
+tabs.forEach(t=>{const selected=t.dataset.tab===state.tab;t.setAttribute('aria-selected',String(selected));root.querySelector('#ow-panel-'+t.dataset.tab).hidden=!selected;});
+historyButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.history===state.history)));
+root.querySelector('#ow-history-detail').textContent=descriptions[state.history];
+root.querySelector('#ow-reflect-form').hidden=!state.reflectionOpen;
+root.querySelector('#ow-reflect-open').setAttribute('aria-expanded',String(state.reflectionOpen));
+root.querySelector('#ow-reflect-open').textContent=state.reflectionOpen?'Close reflection':'Explain it in my words';
+root.querySelector('#ow-reflection').value=state.reflection;
+root.querySelector('#ow-reflect-status').hidden=!state.reflectionSaved;
+root.querySelector('#ow-reflect-status').textContent='Reflection saved in preview · understanding not assessed';
+root.querySelector('#ow-diff-check').checked=!!state.diff;
+root.querySelector('#ow-race-check').checked=!!state.race;
+root.querySelector('#ow-check-status').textContent=(1+Number(!!state.diff)+Number(!!state.race))+' of 3 checks evidenced';
+root.querySelector('#ow-review-note-area').hidden=!state.reviewOpen;
+root.querySelector('#ow-review-note').setAttribute('aria-expanded',String(state.reviewOpen));
+root.querySelector('#ow-review-note').textContent=state.reviewOpen?'Close reflection':'Add a reflection';
+root.querySelector('#ow-review-reflection').value=state.reviewNote;
+}
+tabs.forEach(t=>{t.addEventListener('click',()=>{state.tab=t.dataset.tab;render();persist();});t.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const i=tabs.indexOf(t);const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].click();tabs[next].focus();});});
+historyButtons.forEach(b=>b.addEventListener('click',()=>{state.history=b.dataset.history;render();persist();}));
+root.querySelector('#ow-reflect-open').addEventListener('click',()=>{state.reflectionOpen=!state.reflectionOpen;render();persist();if(state.reflectionOpen)root.querySelector('#ow-reflection').focus();});
+root.querySelector('#ow-reflection').addEventListener('input',e=>{state.reflection=e.target.value;state.reflectionSaved=false;root.querySelector('#ow-reflect-status').hidden=true;});
+root.querySelector('#ow-reflect-form').addEventListener('submit',e=>{e.preventDefault();if(!state.reflection.trim())return;state.reflectionSaved=true;render();persist();});
+['diff','race'].forEach(key=>root.querySelector('#ow-'+key+'-check').addEventListener('change',e=>{state[key]=e.target.checked;render();persist();}));
+root.querySelector('#ow-review-note').addEventListener('click',()=>{state.reviewOpen=!state.reviewOpen;render();persist();if(state.reviewOpen)root.querySelector('#ow-review-reflection').focus();});
+root.querySelector('#ow-review-reflection').addEventListener('change',e=>{state.reviewNote=e.target.value;persist();});
+window.addEventListener('openai:set_globals',e=>{const s=e.detail?.globals?.widgetState?.privateContent;if(s){merge(s);render();}});
+render();
+if(globalThis.Tweak){
+const deskAppearance={corners:20,coach:true};const desk=root.querySelector('#ow-desk');
+const deskTweak=new Tweak({container:desk,onChange:()=>{desk.style.borderRadius=deskAppearance.corners+'px';desk.querySelector('.ow-nudge').hidden=!deskAppearance.coach;}});
+deskTweak.addSlider(deskAppearance,'corners',{label:'Corner radius',min:4,max:28,unit:'px'});
+deskTweak.addToggle(deskAppearance,'coach',{label:'Show coaching prompt'});
+const reviewAppearance={timeline:true};const review=root.querySelector('#ow-review');
+const reviewTweak=new Tweak({container:review,onChange:()=>{review.querySelectorAll('.ow-time').forEach(n=>n.hidden=!reviewAppearance.timeline);}});
+reviewTweak.addToggle(reviewAppearance,'timeline',{label:'Show timeline timestamps'});
+}
+})();
+</script>
