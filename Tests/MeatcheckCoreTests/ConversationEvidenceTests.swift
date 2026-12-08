@@ -60,17 +60,20 @@ final class ConversationEvidenceTests: XCTestCase {
         XCTAssertEqual(ConversationReport(messages: [question]).mood, .observing)
         XCTAssertEqual(ConversationReport(messages: [question, question]).mood, .cruise)
         let reasoning = message("I suspect a race condition. We should use the lock because two calls overlap.")
-        XCTAssertEqual(ConversationReport(messages: [question, reasoning]).mood, .driving)
+        XCTAssertEqual(ConversationReport(messages: [question, reasoning]).mood, .cruise)
+        let verification = message("I tested the empty input edge case and it fails.")
+        let prediction = message("I expect a second retry to return the existing order. We should keep the key because retries overlap.")
+        XCTAssertEqual(ConversationReport(messages: [question, reasoning, verification, prediction]).mood, .driving)
         XCTAssertEqual(ConversationReport(messages: [question, reasoning], complete: false).mood, .observing)
-        XCTAssertEqual(ConversationReport(messages: (0..<12).map { _ in message("Please implement the feature.") }).mood, .observing)
+        XCTAssertEqual(ConversationReport(messages: (0..<12).map { _ in message("Please implement the feature.") }).mood, .passenger)
         XCTAssertEqual(ConversationReport(messages: []).mood, .observing)
     }
-    func testBriefApprovalsRequireAssistantContextAndFourInARow() {
+    func testBriefApprovalsRequireAssistantContextAndTwoInARow() {
         XCTAssertEqual(ConversationReport(messages: (0..<4).map { _ in message("yes") }).mood, .observing)
         let approvals = (0..<4).map { _ in message("Yes, please!", follows: true) }
-        XCTAssertEqual(ConversationReport(messages: Array(approvals.prefix(3))).mood, .observing)
+        XCTAssertEqual(ConversationReport(messages: Array(approvals.prefix(1))).mood, .observing)
         XCTAssertEqual(ConversationReport(messages: approvals).mood, .passenger)
-        XCTAssertEqual(ConversationReport(messages: approvals + [message("Why does this need a lock?")]).mood, .cruise)
+        XCTAssertEqual(ConversationReport(messages: approvals + [message("Why does this need a lock?")]).mood, .passenger)
         XCTAssertFalse(ConversationRules.isBriefApproval("Okay, keep it local because these chats are private."))
     }
     func testProjectAndRoleScopeExcludeSiblingAndSubagentAndInjectedMessages() async throws {
@@ -110,8 +113,8 @@ final class ConversationEvidenceTests: XCTestCase {
         let reader = ConversationHistoryReader()
         let report = try await reader.poll(directory: directory, projectPath: "/project", at: now)
         XCTAssertEqual(report.messages.count, 4); XCTAssertEqual(report.mood, .passenger)
-        let excluded = try await reader.poll(directory: directory, projectPath: "/project", excluding: [report.messages[0].id], at: now)
-        XCTAssertEqual(excluded.messages.count, 3); XCTAssertEqual(excluded.excludedCount, 1)
+        let excluded = try await reader.poll(directory: directory, projectPath: "/project", excluding: Set(report.messages.prefix(3).map(\.id)), at: now)
+        XCTAssertEqual(excluded.messages.count, 1); XCTAssertEqual(excluded.excludedCount, 3)
         XCTAssertNotEqual(excluded.mood, .passenger)
     }
     func testWindowIsBoundedMalformedHistoryIsNeutralAndTruncationDropsOldEvidence() async throws {
@@ -131,10 +134,21 @@ final class ConversationEvidenceTests: XCTestCase {
         let replaced = try await reader.poll(directory: directory, projectPath: "/project", at: now)
         XCTAssertEqual(replaced.messages.count, 1); XCTAssertTrue(replaced.complete)
     }
+    func testStrictModeDoesNotRewardConstraintsQuestionsOrRepeatedBoilerplate() {
+        let weak = ["We need a smaller widget.", "Why does it have a menu?", "Keep it local instead of uploading it.", "We want a demo mode."]
+        XCTAssertEqual(ConversationReport(messages: weak.map { message($0) }).mood, .cruise)
+        XCTAssertTrue(ConversationRules.signals(in: "Use local logs instead of a server.").isEmpty)
+        let repeated = (0..<6).map { _ in message("I expect this to work because the lock prevents races. I tested the empty input edge case.") }
+        XCTAssertEqual(ConversationReport(messages: repeated).substantiveCount, 1)
+        XCTAssertNotEqual(ConversationReport(messages: repeated).mood, .driving)
+        let handoffs = ["Please implement the feature.", "Can you add a menu?", "Just fix the bug."]
+        XCTAssertEqual(ConversationReport(messages: handoffs.map { message($0) }).mood, .passenger)
+        XCTAssertEqual(ConversationReport(messages: [message("unlocked"), message("thanks")]).mood, .observing)
+    }
     func testOldHistoryDefaultsToOptOutAndPersistsOnlyPreferencesAndExcludedHashes() throws {
         let decoder = JSONDecoder()
         let old = try decoder.decode(AppData.self, from: Data(#"{"schemaVersion":1,"sessions":[],"reminderMinutes":10,"alwaysOnTop":false,"codexDirectory":"/logs"}"#.utf8))
-        XCTAssertTrue(old.enabledConversationProjects.isEmpty); XCTAssertTrue(old.excludedConversationMessages.isEmpty)
+        XCTAssertTrue(old.quizRecords.isEmpty); XCTAssertTrue(old.enabledConversationProjects.isEmpty); XCTAssertTrue(old.excludedConversationMessages.isEmpty)
         XCTAssertEqual(old.reminderMinutes, 10); XCTAssertFalse(old.alwaysOnTop)
         var data = old; data.enabledConversationProjects = ["/project"]; data.excludedConversationMessages = ["sha256-id"]
         let encoded = try JSONEncoder().encode(data)

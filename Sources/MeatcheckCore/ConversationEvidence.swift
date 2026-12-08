@@ -32,10 +32,14 @@ public struct ConversationMessage: Identifiable, Equatable {
     public let text: String
     public let signals: [ConversationSignal]
     public let contextualApproval: Bool
+    public let substantive: Bool
+    public let delegated: Bool
     public init(id: String, date: Date, thread: String, text: String, followsAssistant: Bool = false) {
         self.id = id; self.date = date; self.thread = thread; self.text = text
         signals = ConversationRules.signals(in: text)
         contextualApproval = followsAssistant && ConversationRules.isBriefApproval(text)
+        substantive = ConversationRules.isSubstantive(text, signals: signals)
+        delegated = !substantive && ConversationRules.isDelegation(text)
     }
 }
 
@@ -77,11 +81,21 @@ public enum ConversationRules {
         var result: [ConversationSignal] = []
         if matches(#"\b(i (think|suspect|expect|believe)|my hypothesis|the (cause|problem) (is|might be)|this (could|might) (be|happen)|i predict)\b"#) { result.append(.hypothesis) }
         if matches(#"\b(why (does|do|is|are|would|can't|can|should)|how (does|do|is|are|would|can|will)|help me understand|explain (why|how)|what (happens|would happen)|what('s| is) the (difference|tradeoff))\b"#) { result.append(.investigation) }
-        if matches(#"\b(we (need|want|must|should)|i (want|don't want|need)|must (not|only)|keep .{1,45}(local|optional|private)|instead of|without (sending|uploading|access|collecting)|don't (use|add|send|collect))\b"#) { result.append(.constraint) }
+        if matches(#"\b(we (need|want|must|should)|i (want|don't want|need)|must (not|only)|keep .{1,45}(local|optional|private)|without (sending|uploading|access|collecting)|don't (use|add|send|collect))\b"#) { result.append(.constraint) }
         if matches(#"\b(because|so that|trade.?off|rather than|the reason|to avoid)\b"#) && matches(#"\b(i|we|let's|choose|use|prefer|keep|avoid|should)\b"#) { result.append(.decision) }
-        if matches(#"\b(that (won't|doesn't|isn't)|this (won't|doesn't|isn't)|why (not|can't)|i disagree|i don't think|too (heavy|complex|slow|broad)|but what (if|about)|actually[,: ]|instead of)\b"#) { result.append(.challenge) }
-        if matches(#"\b(edge case|regression|race condition|test (this|that|the|whether)|tests? (fail|pass)|verify (that|this|the|whether)|i (tested|checked|ran)|expected .{1,50}(but|got)|what if)\b"#) { result.append(.verification) }
+        if matches(#"\b(that (won't|doesn't|isn't)|this (won't|doesn't|isn't)|why (not|can't)|i disagree|i don't think|too (heavy|complex|slow|broad)|but what (if|about)|actually[,: ])\b"#) { result.append(.challenge) }
+        if matches(#"\b(test (this|that|the|whether)|tests? (fail|pass)|verify (that|this|the|whether)|i (tested|checked|ran|predict|expect)|expected .{1,50}(but|got)|what if)\b"#) { result.append(.verification) }
         return result
+    }
+    public static func isSubstantive(_ text: String, signals: [ConversationSignal]) -> Bool {
+        let value = clean(text).lowercased().replacingOccurrences(of: "’", with: "'")
+        let strong: Set<ConversationSignal> = [.hypothesis, .decision, .verification]
+        guard !Set(signals).isDisjoint(with: strong) else { return false }
+        return value.range(of: #"\b(i (suspect|predict|expect|tested|checked|ran)|my hypothesis|the cause (is|might be)|because|so that|to avoid|tests? (pass|fail)|verify (that|whether)|test whether|expected .{1,60}but)\b"#, options: .regularExpression) != nil
+    }
+    public static func isDelegation(_ text: String) -> Bool {
+        let value = clean(text).lowercased().replacingOccurrences(of: "’", with: "'")
+        return value.range(of: #"^(please |just |okay[,]? |ok[,]? )*(can (you|we) |could you |let's |lets |i want you to )?(implement|build|create|make|fix|add|ship|deploy|write|refactor|do|set up|set it up|change|update|resume)\b"#, options: .regularExpression) != nil
     }
     public static func isBriefApproval(_ text: String) -> Bool {
         let value = clean(text).lowercased().replacingOccurrences(of: #"[.!?,\s]+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
@@ -101,15 +115,45 @@ public struct ConversationReport {
     }
     public var engagedCount: Int { messages.filter { !$0.signals.isEmpty }.count }
     public var categories: Set<ConversationSignal> { Set(messages.flatMap(\.signals)) }
+    public var recent: [ConversationMessage] { Array(messages.suffix(6)) }
+    public var substantiveCount: Int { Set(recent.filter(\.substantive).map { $0.text.lowercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines) }).count }
+    public var handoffCount: Int { recent.filter { $0.contextualApproval || $0.delegated }.count }
     public var approvalStreak: Int { messages.reversed().prefix { $0.contextualApproval }.count }
     public var mood: BuddyMood {
         guard complete, messages.count >= 2 else { return .observing }
-        // A small number of short approvals is normal; only a repeated recent pattern gets coral.
-        if approvalStreak >= 4 { return .passenger }
-        let strong: Set<ConversationSignal> = [.hypothesis, .decision, .challenge, .verification]
-        if engagedCount >= 2 && categories.count >= 3 && !categories.isDisjoint(with: strong) { return .driving }
-        return engagedCount > 0 ? .cruise : .observing
+        if approvalStreak >= 2 || (handoffCount >= 3 && substantiveCount <= 1) { return .passenger }
+        let strongCategories = Set(recent.filter(\.substantive).flatMap(\.signals))
+        let strong: Set<ConversationSignal> = [.hypothesis, .decision, .verification]
+        if substantiveCount >= 3 && substantiveCount * 2 >= recent.count &&
+            strongCategories.intersection(strong).count >= 2 && strongCategories.count >= 3 &&
+            recent.contains(where: { $0.substantive && $0.signals.contains(.verification) }) &&
+            recent.suffix(2).contains(where: \.substantive) { return .driving }
+        return engagedCount > 0 || handoffCount > 0 ? .cruise : .observing
     }
+    /// A reserve, not a validated understanding percentage. Unobserved slots have a neutral prior.
+    public var juiceLevel: Double? {
+        guard complete, messages.count >= 2 else { return nil }
+        let samples = recent.filter { $0.substantive || !$0.signals.isEmpty || $0.contextualApproval || $0.delegated }
+        guard !samples.isEmpty else { return nil }
+        var seen = Set<String>()
+        let sum = samples.reduce(0.0) { value, message in
+            let key = message.text.lowercased().replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+            if message.substantive && seen.insert(key).inserted { return value + 1 }
+            if message.contextualApproval || message.delegated { return value }
+            return value + 0.45
+        }
+        let reserve = (sum + Double(6 - samples.count) * 0.5) / 6
+        // The existing strict participation gate still earns green; weak phrases cannot fill the bottle.
+        return mood == .driving ? max(0.85, reserve) : min(0.70, reserve)
+    }
+    public var reason: String {
+        guard complete else { return "History is incomplete; color stays neutral." }
+        guard messages.count >= 2 else { return "At least two eligible messages are needed." }
+        if approvalStreak >= 2 { return "Two or more consecutive brief approvals after assistant replies." }
+        if handoffCount >= 3 && substantiveCount <= 1 { return "At least three handoffs in the last six messages, with at most one substantive contribution." }
+        if mood == .driving { return "Repeated substantive contributions, varied reasoning, and verification in the latest six messages." }
+        return "A full green reserve requires three distinct substantive messages in the latest six, at least half the window, varied reasoning plus verification, and a substantive contribution in the latest two." }
+
 }
 
 public enum ProjectScope {

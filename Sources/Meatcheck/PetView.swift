@@ -2,17 +2,16 @@ import AppKit
 import SwiftUI
 import MeatcheckCore
 
-/// Color communicates the same evidence rule as the mood label; it is not a thinking score.
+/// A single continuous scale: green -> orange -> red as the reserve drains.
 enum PetColors {
-    static func body(_ mood: BuddyMood) -> Color {
-        switch mood {
-        case .ready: return Color(red: 0.82, green: 0.78, blue: 0.92)
-        case .observing: return Color(red: 0.68, green: 0.83, blue: 0.88)
-        case .paused: return Color(red: 0.66, green: 0.73, blue: 0.81)
-        case .driving: return Color(red: 0.65, green: 0.85, blue: 0.67)
-        case .passenger: return Color(red: 0.94, green: 0.53, blue: 0.43)
-        case .cruise: return Color(red: 0.95, green: 0.78, blue: 0.50)
-        }
+    static func juice(_ level: Double?) -> Color {
+        guard let level, level.isFinite else { return Color(nsColor: .tertiaryLabelColor) }
+        let value = min(1, max(0, level))
+        let green = (0.40, 0.78, 0.49), orange = (0.98, 0.62, 0.22), red = (0.92, 0.28, 0.25)
+        let start = value >= 0.5 ? orange : red
+        let end = value >= 0.5 ? green : orange
+        let t = value >= 0.5 ? (value - 0.5) * 2 : value * 2
+        return Color(red: start.0 + (end.0 - start.0) * t, green: start.1 + (end.1 - start.1) * t, blue: start.2 + (end.2 - start.2) * t)
     }
 }
 
@@ -21,27 +20,16 @@ private struct PetInput: NSViewRepresentable {
     var label: String
     var click: () -> Void
     var menu: () -> NSMenu
-    var hover: (Bool) -> Void
 
     final class InputView: NSView {
         var click: () -> Void = {}
         var menuProvider: () -> NSMenu = { NSMenu() }
-        var hover: (Bool) -> Void = { _ in }
-        private var tracking: NSTrackingArea?
         private var downPoint = NSPoint.zero
         private var downOrigin = NSPoint.zero
         private var dragging = false
 
         override var isOpaque: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if let tracking { removeTrackingArea(tracking) }
-            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-            tracking = area; addTrackingArea(area)
-        }
-        override func mouseEntered(with event: NSEvent) { hover(true) }
-        override func mouseExited(with event: NSEvent) { hover(false) }
         override func mouseDown(with event: NSEvent) {
             downPoint = NSEvent.mouseLocation; downOrigin = window?.frame.origin ?? .zero; dragging = false
         }
@@ -74,11 +62,11 @@ private struct PetInput: NSViewRepresentable {
     func makeNSView(context: Context) -> InputView {
         let view = InputView()
         view.setAccessibilityElement(true); view.setAccessibilityRole(.button)
-        view.setAccessibilityHelp("Click for usage and reviews. Drag to move. Right-click for controls.")
+        view.setAccessibilityHelp("Click for your current color and Get color back. Drag to move. Right-click for setup and settings.")
         return view
     }
     func updateNSView(_ view: InputView, context: Context) {
-        view.click = click; view.menuProvider = menu; view.hover = hover
+        view.click = click; view.menuProvider = menu
         view.setAccessibilityLabel(label)
     }
 }
@@ -88,44 +76,22 @@ struct PetView: View {
     let toggleSummary: () -> Void
     let contextMenu: () -> NSMenu
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
     @State private var breathing = false
 
-    private var status: Color {
-        if store.storageError != nil || store.usageError != nil || store.gitError != nil || store.conversationError != nil { return .orange }
-        if store.session == nil || store.paused { return .gray }
-        if store.session?.pendingCheck != nil { return .yellow }
-        return .green
-    }
-    private var shortMood: String {
-        if store.storageError != nil || store.usageError != nil || store.gitError != nil || store.conversationError != nil { return "Needs attention" }
-        return store.mood.title
-    }
     var body: some View {
-        VStack(spacing: 1) {
-            Text(shortMood)
-                .font(.system(size: 10.5, weight: .medium))
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(.regularMaterial, in: Capsule())
-                .opacity(hovering ? 1 : 0)
-                .frame(height: 26)
-                .accessibilityHidden(true)
-            ZStack(alignment: .bottomTrailing) {
-                BuddyFace(mood: store.mood)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: store.mood)
-                    .shadow(color: .black.opacity(0.17), radius: 2, y: 2)
-                    .offset(y: breathing && !reduceMotion ? -2 : 0)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 2.5).repeatForever(autoreverses: true), value: breathing)
-                Circle().fill(status).frame(width: 6, height: 6).padding(.trailing, 6).padding(.bottom, 2)
-            }.frame(width: 90, height: 84)
-                .overlay {
-                    PetInput(label: "Meatcheck pet. \(shortMood)", click: toggleSummary, menu: contextMenu, hover: { hovering = $0 })
-                }
-        }
-        .frame(width: 120, height: 132)
-        .onAppear { breathing = !reduceMotion }
-        .onChange(of: reduceMotion) { breathing = !$0 }
-        .alert("Meatcheck", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+        BuddyFace(mood: store.petMood, juiceLevel: store.petJuiceLevel)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 2.8), value: store.petJuiceLevel)
+            .shadow(color: .black.opacity(0.17), radius: 2, y: 2)
+            .offset(y: breathing && !reduceMotion ? -2 : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 2.5).repeatForever(autoreverses: true), value: breathing)
+            .frame(width: 90, height: 84)
+            .overlay {
+                PetInput(label: "Meatcheck pet. \(store.petMessage)", click: toggleSummary, menu: contextMenu)
+            }
+            .frame(width: 120, height: 132)
+            .onAppear { breathing = !reduceMotion }
+            .onChange(of: reduceMotion) { breathing = !$0 }
+            .alert("Meatcheck", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("OK") { store.notice = nil }
         } message: { Text(store.notice ?? "") }
     }
@@ -135,69 +101,83 @@ struct PetSummaryView: View {
     @ObservedObject var store: AppStore
     let showDetails: (DetailTab) -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack {
-                Text("meatcheck").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text(store.session == nil ? "Not tracking" : (store.paused ? "Paused" : "Live"))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(store.mood.title).font(.system(size: 18, weight: .semibold))
-                Text(store.caption).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if let session = store.session {
-                HStack(spacing: 5) {
-                    Circle().fill(PetColors.body(store.mood)).frame(width: 6, height: 6)
-                    Text("Color reflects recent chat evidence").foregroundStyle(.secondary)
-                }.font(.system(size: 10.5))
-                Label(session.projectName, systemImage: "folder")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).help(session.projectPath)
-                HStack {
-                    metric("Tokens", store.data.codexDirectory == nil ? "—" : Display.count(session.usage.total))
-                    Spacer()
-                    metric("AI turns", store.data.codexDirectory == nil ? "—" : String(session.usage.turns))
-                    Spacer()
-                    metric("Reviewed", "\(store.reviewedCount)/\(store.totalChanges)")
-                }
-                Button { showDetails(.evidence) } label: {
-                    HStack { Label("Why this color?", systemImage: "bubble.left.and.text.bubble.right"); Spacer(); Image(systemName: "chevron.right") }
-                        .frame(maxWidth: .infinity)
-                }.buttonStyle(.bordered).controlSize(.regular)
-                Button { showDetails(.review) } label: {
-                    HStack { Label("Review changes", systemImage: "doc.text.magnifyingglass"); Spacer(); Image(systemName: "chevron.right") }
-                        .frame(maxWidth: .infinity)
-                }.buttonStyle(.bordered).controlSize(.regular)
-                Button {
-                    store.requestCheck(); showDetails(.checks)
-                } label: {
-                    HStack {
-                        Label(session.pendingCheck == nil ? "Thinking check" : "A quick check is ready", systemImage: "lightbulb")
-                        Spacer(); Image(systemName: "arrow.up.right")
-                    }.frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).tint(session.pendingCheck == nil ? .secondary : .orange)
-                if store.data.codexDirectory == nil {
-                    Button("Connect Codex usage…", action: store.connectCodex).buttonStyle(.link).font(.system(size: 11))
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            if store.demoJuice != nil {
+                PetDemoControls(store: store)
             } else {
-                Button("Start a project session…", action: store.chooseProject)
-                    .buttonStyle(.borderedProminent).frame(maxWidth: .infinity).disabled(!store.canWrite)
-            }
-            Divider()
-            HStack {
-                Button("History") { showDetails(.history) }
-                Spacer()
-                if store.session != nil {
-                    Button(store.paused ? "Resume" : "Pause") { store.paused ? store.resume() : store.pause() }
+                if let session = store.session {
+                    HStack(spacing: 7) {
+                        Circle().fill(PetColors.juice(store.juiceLevel)).frame(width: 10, height: 10)
+                        Text(store.juiceTitle).font(.system(size: 13, weight: .semibold))
+                        Spacer(minLength: 4)
+                        Text(session.projectName).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }.accessibilityElement(children: .combine)
                 }
-                Button("Settings") { showDetails(.settings) }
-            }.font(.system(size: 11)).buttonStyle(.link)
-        }.padding(16).frame(width: 284).fixedSize(horizontal: false, vertical: true).background(Color(nsColor: .windowBackgroundColor))
+                Text(store.petMessage)
+                    .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                primaryAction
+                if store.session != nil && store.canWrite {
+                    HStack(spacing: 12) {
+                        if store.codexConnected && store.conversationEnabled && !store.paused {
+                            Button(store.analyzingConversation || store.refreshing ? "Refreshing…" : "Refresh color") { Task { await store.refreshColor() } }
+                                .disabled(store.analyzingConversation || store.refreshing)
+                        }
+                        Button("Change project", action: store.chooseProject)
+                    }.buttonStyle(.link).font(.system(size: 11))
+                } else if store.session == nil {
+                    Button("How it works", action: store.showSetup).buttonStyle(.link).font(.system(size: 11))
+                }
+            }
+        }.padding(14).frame(width: 242).fixedSize(horizontal: false, vertical: true)
+            .background(Color(nsColor: .windowBackgroundColor))
     }
-    private func metric(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.system(size: 17, weight: .medium)).monospacedDigit()
-            Text(label).font(.system(size: 10.5)).foregroundStyle(.secondary)
+
+    /// One obvious next step for the current state.
+    @ViewBuilder private var primaryAction: some View {
+        if !store.canWrite {
+            Button("Open Settings") { showDetails(.settings) }.buttonStyle(.borderedProminent)
+        } else if store.session == nil {
+            Button("Choose Codex project…", action: store.chooseProject).buttonStyle(.borderedProminent)
+        } else if !store.codexConnected || store.codexSetupIssue != nil {
+            Button("Connect Codex", action: store.connectCodex).buttonStyle(.borderedProminent)
+        } else if store.paused {
+            Button("Resume", action: store.resume).buttonStyle(.borderedProminent)
+        } else if !store.conversationEnabled {
+            Button("Enable chat coloring") { store.setConversationEnabled(true) }.buttonStyle(.borderedProminent)
+        } else if store.needsCodeCheck {
+            Button("Get color back") { showDetails(.quiz) }.buttonStyle(.borderedProminent).tint(.primary)
+        }
+    }
+}
+
+
+private struct PetDemoControls: View {
+    @ObservedObject var store: AppStore
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Juice demo").font(.system(size: 18, weight: .semibold))
+                Spacer()
+                Text("PREVIEW").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            Text("Slide from full green through orange to empty red. Tracking keeps its current state.")
+                .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                ForEach(PetPreview.allCases) { preview in
+                    Button { store.previewColor(preview) } label: {
+                        VStack(spacing: 5) {
+                            Circle().fill(PetColors.juice(preview.level)).frame(width: 22, height: 22)
+                            Text(preview.name).font(.system(size: 11))
+                        }.frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .background(Color.primary.opacity(abs((store.demoJuice ?? -1) - preview.level) < 0.001 ? 0.12 : 0.03), in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain).accessibilityLabel("Preview \(preview.name)")
+                }
+            }
+            Slider(value: Binding(get: { store.demoJuice ?? 1 }, set: store.previewJuice), in: 0...1)
+                .accessibilityLabel("Preview juice level")
+            HStack { Text("Empty · red"); Spacer(); Text("Full · green") }.font(.system(size: 10)).foregroundStyle(.secondary)
+            Text("Actual: \(store.juiceTitle)").font(.system(size: 11)).foregroundStyle(.secondary)
+            Button("Exit demo") { store.endPreview() }.buttonStyle(.borderedProminent)
         }
     }
 }

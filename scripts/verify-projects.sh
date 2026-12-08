@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+TASK_PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$TASK_PROJECT_ROOT"
+swift build
+swiftc -DDEBUG -target "$(uname -m)-apple-macos13.0" -I .build/debug/Modules Sources/Meatcheck/AppStore.swift Sources/Meatcheck/Views.swift Sources/Meatcheck/PetView.swift Sources/Meatcheck/PetPreview.swift Sources/Meatcheck/ChatEvidenceView.swift Sources/Meatcheck/QuizView.swift Sources/Meatcheck/PlanConnectionView.swift scripts/VerifyProjects.swift .build/debug/MeatcheckCore.build/*.o -o .build/verify-projects
+.build/verify-projects --data-directory "$TASK_PROJECT_ROOT/.build/project-verification"

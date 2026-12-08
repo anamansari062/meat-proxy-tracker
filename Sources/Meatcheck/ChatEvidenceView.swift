@@ -22,19 +22,23 @@ struct ChatEvidenceView: View {
                 Text("Finds visible participation using English phrase rules. Questions and decisions are evidence of engagement, not proof you understand the code. Quiet work, non-English conversation, and work outside Codex may be missed. No screen access or uploads.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if store.data.codexDirectory == nil {
-                    Button("Choose local Codex folder…", action: store.connectCodex)
+                    Button("Connect Codex", action: store.connectCodex)
                 }
                 if let error = store.conversationError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
                 if store.conversationEnabled, let report = store.conversation {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 8) {
-                            Circle().fill(PetColors.body(report.mood)).frame(width: 10, height: 10)
-                            Text(report.mood.title).font(.headline)
+                            Circle().fill(PetColors.juice(report.juiceLevel)).frame(width: 10, height: 10)
+                            Text("Participation juice").font(.headline)
                             Spacer()
                             Text(report.scannedAt, style: .time).font(.caption).foregroundStyle(.secondary)
                         }
                         Text("\(report.engagedCount) of \(report.messages.count) messages with participation signals · \(report.categories.count) signal types")
                             .font(.callout)
+                        Text("\(report.substantiveCount) substantive messages · \(report.handoffCount) handoffs in the latest \(report.recent.count)").font(.callout)
+                        Text(report.reason).font(.caption).foregroundStyle(.secondary)
+                        if store.activeRecovery != nil { Label("Pet refilled by a 3/3 code check", systemImage: "checkmark.seal.fill").font(.callout).foregroundStyle(.green) }
+                        if store.needsCodeCheck { Button("Take a 3-question code check") { store.selectedTab = .quiz } }
                         if report.excludedCount > 0 {
                             Text("\(report.excludedCount) excluded message\(report.excludedCount == 1 ? "" : "s") omitted from the evidence.").font(.caption).foregroundStyle(.secondary)
                         }
@@ -42,7 +46,7 @@ struct ChatEvidenceView: View {
                             Text("\(report.approvalStreak) recent brief approval\(report.approvalStreak == 1 ? "" : "s") following assistant replies.").font(.caption).foregroundStyle(.secondary)
                         }
                         if let warning = report.warning { Text(warning).font(.caption).foregroundStyle(.orange) }
-                        Text("Mint: varied participation across multiple messages. Honey: some signals. Coral: 4+ recent brief approvals in a row. Pale blue: insufficient evidence. Paused pets stay blue-gray. Tokens and review marks do not affect these colors.")
+                        Text("Green to orange to red: the reserve drains with repeated handoffs and refills with substantive participation. Unknown evidence is unscored; pause is labeled separately. Idle time, tokens, and review marks do not drain it.")
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(13).background(Color(nsColor: .controlBackgroundColor)).cornerRadius(10)
                     if report.messages.isEmpty {
@@ -59,6 +63,8 @@ struct ChatEvidenceView: View {
                             }
                             Text(String(message.text.prefix(700)) + (message.text.count > 700 ? "…" : ""))
                                 .font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            if message.substantive { Text("Substantive contribution").font(.caption.weight(.semibold)).foregroundStyle(.green) }
+                            if message.delegated { Text("Handoff · request without substantive reasoning").font(.caption).foregroundStyle(.orange) }
                             if message.signals.isEmpty {
                                 Text(message.contextualApproval ? "Brief approval · exact short reply after an assistant response. This can be a reasonable decision." : "No rule matched. This is not evidence of a lack of thought.")
                                     .font(.caption).foregroundStyle(.secondary)

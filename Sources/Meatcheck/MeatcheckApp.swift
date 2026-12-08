@@ -54,7 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItem.button?.toolTip = "Meatcheck — show or hide your desktop buddy"
         statusItem.button?.target = self; statusItem.button?.action = #selector(statusClicked)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        store.onChooseProject = { [weak self] in self?.showDetails(.projects) }
+        store.onShowDetails = { [weak self] tab in self?.showDetails(tab) }
+        store.onProjectChosen = { [weak self] in self?.details?.close() }
         store.onPinChanged = { [weak self] pinned in self?.panel.level = pinned ? .floating : .normal }
+        store.onSummaryChanged = { [weak self] in
+            DispatchQueue.main.async { self?.resizeSummary() }
+        }
         store.startTimers()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--smoke-test") { runSmokeTest() }
@@ -98,6 +104,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 store.setConversationEnabled(true)
                 await Task.yield()
             }
+            let savedHistory = try! Data(contentsOf: store.dataDirectory.appendingPathComponent("history.json"))
+            let actualMood = store.mood, wasPaused = store.paused
+            let actualMessages = store.conversation?.messages
+            for preview in PetPreview.allCases {
+                store.previewColor(preview)
+                precondition(store.petMood == preview.mood, "Preview color not applied")
+                precondition(store.mood == actualMood && store.paused == wasPaused, "Preview changed real state")
+                precondition(store.conversation?.messages == actualMessages, "Preview changed conversation evidence")
+                precondition(try! Data(contentsOf: store.dataDirectory.appendingPathComponent("history.json")) == savedHistory, "Preview wrote to tracking history")
+            }
+            precondition(AppStore().demoJuice == nil, "Preview must not survive app restart")
+            store.endPreview()
+            precondition(store.petMood == actualMood, "Exiting preview did not restore real color")
             showDetails(.evidence)
             precondition(details?.contentView != nil, "Evidence window missing")
             let restored = AppStore()
@@ -108,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 precondition(restored.conversationEnabled, "Project opt-in did not persist")
                 precondition(!restored.data.excludedConversationMessages.isEmpty, "Exclusion hash did not persist")
             }
-            print("Native smoke passed: floating panel, menu bar, Git review, reflection, chat analysis/exclusion, evidence window, persistence, paused restoration.")
+            print("Native smoke passed: floating panel, menu bar, Git review, reflection, chat analysis/exclusion, continuous juice preview without history changes, evidence window, persistence, paused restoration.")
             NSApp.terminate(nil)
         }
     }
@@ -118,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appMenu = NSMenu(); application.submenu = appMenu
         appMenu.addItem(withTitle: "Show Meatcheck", action: #selector(showBuddy), keyEquivalent: "0").target = self
         appMenu.addItem(withTitle: "Quit Meatcheck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = NSMenuItem(); menu.addItem(file); let fileMenu = NSMenu(title: "File"); file.submenu = fileMenu
+        fileMenu.addItem(withTitle: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenuItem(); menu.addItem(edit); let editMenu = NSMenu(title: "Edit"); edit.submenu = editMenu
         for (title, action, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             editMenu.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
@@ -131,8 +152,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func endCurrentSession() { summary.performClose(nil); store.endSession() }
     @objc private func togglePin() { store.setPin(!store.data.alwaysOnTop) }
     @objc private func showEvidence() { showDetails(.evidence) }
+    @objc private func showQuiz() { showDetails(.quiz) }
     @objc private func showReview() { showDetails(.review) }
     @objc private func showCheck() { store.requestCheck(); showDetails(.checks) }
+    @objc private func showPreview() {
+        store.previewColor(.green)
+        if !summary.isShown { toggleSummary() }
+    }
+    @objc private func exitPreview() { store.endPreview() }
+    private func resizeSummary() {
+        guard summary.isShown, let hosted = summary.contentViewController?.view else { return }
+        hosted.layoutSubtreeIfNeeded()
+        summary.contentSize = hosted.fittingSize
+    }
     @objc private func toggleSummary() {
         if summary.isShown { summary.performClose(nil); return }
         panel.orderFrontRegardless()
@@ -144,17 +176,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func makePetMenu() -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String, _ selector: Selector) { menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self }
-        add("Usage summary", #selector(toggleSummary))
+        add("Get color back", #selector(showQuiz))
+        add(store.demoJuice == nil ? "Preview colors…" : "Exit demo", store.demoJuice == nil ? #selector(showPreview) : #selector(exitPreview))
         if store.session != nil {
-            add("Chat evidence…", #selector(showEvidence))
-            add("Review changes…", #selector(showReview))
-            add("Thinking check…", #selector(showCheck))
             add(store.paused ? "Resume capture" : "Pause capture", #selector(toggleCapture))
-            add("End session", #selector(endCurrentSession))
         }
         menu.addItem(.separator())
-        add("Choose project…", #selector(chooseProject))
-        add("History…", #selector(showHistory))
+        add("Codex projects…", #selector(chooseProject))
+        add("Setup guide…", #selector(showSetup))
         add("Settings…", #selector(showSettings))
         let pin = NSMenuItem(title: "Keep on top", action: #selector(togglePin), keyEquivalent: "")
         pin.target = self; pin.state = store.data.alwaysOnTop ? .on : .off; menu.addItem(pin)
@@ -164,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return menu
     }
     @objc private func showSettings() { showDetails(.settings) }
+    @objc private func showSetup() { showDetails(.setup) }
     @objc private func showHistory() { showDetails(.history) }
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp {
@@ -175,11 +205,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         summary.performClose(nil)
         store.selectedTab = tab
         if details == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 590), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "Meatcheck — your evidence"; window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 650, height: 480); window.setFrameAutosaveName("MeatcheckDetails")
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 540), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = "Meatcheck"; window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 440, height: 440); window.setFrameAutosaveName("MeatcheckSimpleWindow")
             window.contentView = NSHostingView(rootView: DetailsView(store: store))
             window.center(); details = window
+        }
+        switch tab {
+        case .settings: details?.title = "Meatcheck — Settings"
+        case .projects: details?.title = "Choose Codex project"
+        case .setup: details?.title = "Welcome to Meatcheck"
+        default: details?.title = "Get color back"
         }
         NSApp.activate(ignoringOtherApps: true); details?.makeKeyAndOrderFront(nil)
     }

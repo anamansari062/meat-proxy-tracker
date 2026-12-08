@@ -66,7 +66,8 @@ public struct WorkSession: Codable, Identifiable {
     public let startedAt: Date
     public var endedAt: Date?
     public let projectPath: String
-    public var projectName: String { URL(fileURLWithPath: projectPath).lastPathComponent }
+    public var projectLabel: String?
+    public var projectName: String { projectLabel ?? URL(fileURLWithPath: projectPath).lastPathComponent }
     public var usage = Usage()
     public var reviews: [Review] = []
     public var checks: [UnderstandingCheck] = []
@@ -109,8 +110,8 @@ public enum BuddyMood: String {
         case .ready: return "Ready when you are"
         case .observing: return "Getting context"
         case .driving: return "You're driving"
-        case .cruise: return "Some thinking signals"
-        case .passenger: return "Quick approvals"
+        case .cruise: return "More participation"
+        case .passenger: return "Passenger mode"
         case .paused: return "Taking a breather"
         }
     }
@@ -128,15 +129,19 @@ public struct AppData: Codable {
     public var codexDirectory: String?
     public var reminderMinutes = 20
     public var alwaysOnTop = true
+    public var planWelcomeShown = false
+    public var quizRecords: [QuizRecord] = []
     public var enabledConversationProjects: Set<String> = []
     public var excludedConversationMessages: Set<String> = []
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sessions, activeSessionID, codexDirectory, reminderMinutes, alwaysOnTop
-        case enabledConversationProjects, excludedConversationMessages
+        case enabledConversationProjects, excludedConversationMessages, quizRecords, planWelcomeShown
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        planWelcomeShown = try values.decodeIfPresent(Bool.self, forKey: .planWelcomeShown) ?? false
+        quizRecords = try values.decodeIfPresent([QuizRecord].self, forKey: .quizRecords) ?? []
         schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         sessions = try values.decodeIfPresent([WorkSession].self, forKey: .sessions) ?? []
         activeSessionID = try values.decodeIfPresent(UUID.self, forKey: .activeSessionID)

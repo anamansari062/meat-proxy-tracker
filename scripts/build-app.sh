@@ -15,8 +15,8 @@ cat > "$TASK_APP_DIR/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.meatcheck.widget</string>
 <key>CFBundleExecutable</key><string>Meatcheck</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.8.1</string>
+<key>CFBundleVersion</key><string>10</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
@@ -25,5 +25,8 @@ cat > "$TASK_APP_DIR/Contents/Info.plist" <<'PLIST'
 PLIST
 swift scripts/make-icon.swift "$TASK_PROJECT_ROOT/.build/Meatcheck.iconset"
 iconutil -c icns .build/Meatcheck.iconset -o "$TASK_APP_DIR/Contents/Resources/AppIcon.icns"
-codesign --force --sign - "$TASK_APP_DIR"
+# Use a stable Developer ID/Apple Development identity when configured. Ad-hoc
+# development builds reconnect through the browser if prior credentials are locked.
+TASK_SIGNING_IDENTITY="${MEATCHECK_SIGNING_IDENTITY:--}"
+codesign --force --sign "$TASK_SIGNING_IDENTITY" "$TASK_APP_DIR"
 printf 'Built %s\n' "$TASK_APP_DIR"

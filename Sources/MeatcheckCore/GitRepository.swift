@@ -39,7 +39,7 @@ public enum GitRepository {
             guard emptyTree.code == 0 else { throw CocoaError(.fileReadUnknown) }
             reference = String(decoding: emptyTree.text, as: UTF8.self).trimmingCharacters(in: .newlines)
         }
-        let tracked = try run(directory, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", reference, "--"], limit: 2_000_000)
+        let tracked = try run(directory, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", "--name-only", "-z", reference, "--", "."], limit: 2_000_000)
         let untracked = try run(directory, ["ls-files", "--others", "--exclude-standard", "-z"], limit: 2_000_000)
         guard tracked.code == 0, untracked.code == 0, !tracked.truncated, !untracked.truncated else {
             throw NSError(domain: "Meatcheck", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not read the complete list of Git changes. Review coverage is unavailable."])
@@ -63,7 +63,7 @@ public enum GitRepository {
                     patch = "New file: \(path)\n\n" + patch
                 } else { patch = "New file — open it in your editor to review." }
             } else {
-                let result = try run(directory, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", reference, "--", path], limit: 131072)
+                let result = try run(directory, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", reference, "--", path], limit: 131072)
                 guard result.code == 0 else { throw CocoaError(.fileReadUnknown) }
                 patch = String(decoding: result.text, as: UTF8.self); truncated = result.truncated
             }

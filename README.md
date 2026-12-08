@@ -1,76 +1,94 @@
 # Meatcheck for Mac
 
-A small, transparent desktop pet for staying involved in AI-assisted coding. Native SwiftUI/AppKit, macOS 13+, no accounts or external dependencies. The 120 × 132 point floating window shows the character and a status dot. Click for usage and **Why this color?**, drag to move, or right-click for controls.
+A small, transparent desktop pet for staying involved in AI-assisted coding. Native SwiftUI/AppKit, macOS 13+, no external runtime dependencies.
+
+Click the pet to see **your current color, one sentence, and the next step** (Choose project, Connect Codex, Resume, or Get color back) plus a small **Refresh color** link. There are no token totals, stats, or dashboard tabs. Drag the pet to move it; right-click for Codex projects, the setup guide, settings, pause/resume, and color previews.
 
 ## Run it
-
-Build with Xcode or its Command Line Tools, then open `dist/Meatcheck.app`:
 
 ```sh
 ./scripts/run.sh
 ```
 
-The app is locally ad-hoc signed, not a notarized distribution release. It runs from this project without changing Applications or login items.
+This builds and opens `dist/Meatcheck.app`, locally ad-hoc signed. It does not install login items or change Applications.
 
-1. Start a project session and choose a Git project.
-2. Connect your local Codex sessions folder, normally `~/.codex/sessions`. Numeric usage starts from connection/resume; old token totals are not imported.
-3. Open **Why this color? → Chat evidence** and enable **Analyze this project locally**. This is a separate, per-project choice, off by default. It imports recent conversation evidence immediately, including while paused when you explicitly enable or refresh it.
-4. Inspect the messages and explanations behind the color. **Exclude message** removes a misread message from the evidence window; only its hash is saved. Exclusions can be restored.
-5. Review current Git changes or record a thinking check when useful. These remain separate evidence and do not change the pet’s body color.
+## Set up
 
-The body has six states. Its gentle breathing respects Reduce Motion. The small status dot is separate: gray when paused/inactive, green while capturing, yellow for a pending check, orange for a source/storage error. The menu bar brain icon shows/hides the pet. Full evidence views open only when requested.
+Click the pet, select **Choose Codex project…**, and pick a named project. Meatcheck finds recent local Codex chats and calculates the color for the selected project.
 
-## What determines the color
+- **Codex** is found at `$CODEX_HOME/sessions`, or `~/.codex/sessions` by default. A previously saved sessions folder that still exists is kept. If nothing is found, the pet says so and shows **Connect Codex**; open Codex, chat in a project, then click it. Connecting immediately recolors the selected project.
+- **ChatGPT is optional.** It is only used by Get color back. Local colors never need it.
+- The **Setup guide** (pet's "How it works" link, right-click menu, or Settings) shows three rows: Codex, Project, ChatGPT, each with one button. **Settings** has the same Codex/Project rows, the per-project chat-coloring toggle, Disconnect Codex, and the ChatGPT connection.
 
-The local reader looks at the latest **12 eligible user messages in the past 7 days**, across Codex chats started in this project or a subdirectory. English phrase rules look for hypotheses, how/why questions, constraints, reasoned decisions, challenges/corrections, and verification or edge cases. Messages without a match are shown without treating them as negative evidence.
+Project names come from Codex. When a project has several local folders, each row is labeled `Name · folder` (or `Name · parent/folder` if folder names match). The row shows the corresponding local path for each choice. Meatcheck lists projects with saved local workspaces and disables workspaces unavailable on this Mac. Choosing the current project again resumes the same session. Existing opt-ins and history are preserved. Sessions restart paused; click **Resume** when ready.
 
-| Color | Label | Rule |
-| --- | --- | --- |
-| Mint | You’re driving | At least two messages show participation; at least three signal types appear, including a hypothesis, reasoned decision, challenge, or verification. |
-| Honey | Some thinking signals | At least two eligible messages, with some participation signals, but the mint threshold is not met. |
-| Coral | Quick approvals | The latest four or more eligible messages in a row are exact brief approvals after assistant replies, such as “yes” or “go ahead.” |
-| Pale blue | Getting context | Analysis is off, missing, incomplete, or has insufficient evidence. |
-| Blue-gray | Taking a breather | Capture is paused. The evidence view can still show the last analyzed result. |
-| Lavender | Ready when you are | No active project session. |
+The project list is a read-only adapter for Codex's saved project metadata (`.codex-global-state.json` in the Codex home), refreshed when opened or on request. It supports current project records and older saved workspace roots, never modifies Codex state, and needs no credentials. This format is not a public API; an unsupported format shows an error. Colors work for any local Codex project. The quiz requires recent chat evidence and readable uncommitted code changes in a Git project.
 
-Token totals, elapsed time, Git changes, and review marks never determine these colors. A large AI request or a quiet work session does not make the pet coral. A few brief approvals are normal. Missing evidence stays neutral.
+## Get color back
 
-These are inspectable heuristics, not a validated thinking score or proof of understanding, authorship, or code quality. English rules can misread prose; pasted AI text can look human. Quoted Markdown and fenced code are excluded, but there is no reliable way to infer who authored arbitrary prose. Non-English conversations and work outside Codex may be missed. The app does not evaluate the correctness of explanations or tests. You can inspect the evidence, exclude messages, or turn analysis off.
+Click the pet, then **Get color back**. It opens a small test window directly.
 
-## Local data and scope
+- If disconnected, the window asks permission to use bounded excerpts of recent project chat and code to make questions with your ChatGPT plan. **Continue with ChatGPT** opens the browser sign-in and approval flow. The test starts after approval.
+- If connected, the action prepares the context and starts generation with the first available account model. There is no model-picker or context dashboard. Opening settings never generates questions. Reopening a prepared test reuses it.
+- The test shows one question at a time, four choices, optional **See code**, and Back/Next controls. All three correct answers refill the pet to green. The refill lasts up to 15 minutes and ends sooner after a code change or three new eligible messages.
+- A failed test does not refill it. Review the explanations and retry after the short cooldown. Missing evidence, stale code, incomplete responses, or unavailable models do not produce a refill.
 
-**No network calls, accounts, telemetry, screen recording, accessibility permission, clipboard monitoring, or keystroke tracking. GitHub is disconnected and deferred to a later version.**
+The app uses its own [ChatGPT sign-in connection](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), not credentials extracted from Codex. Account/workspace eligibility and limits apply. Settings offers account management and disconnect.
 
-- Chat analysis reads local session JSONL incrementally about every 30 seconds while running. It checks project metadata first and skips unrelated sessions and helper/subagent sessions. Only user text is classified. Assistant replies establish context for brief approvals; their prose, tool output, reasoning records, system/developer instructions, and known injected context wrappers are excluded from the evidence.
-- Recent eligible user text is held in bounded memory only. Turning analysis off, disconnecting the source, ending the project session, or quitting clears it. Chat excerpts, classifications, and assistant text are never copied to app history. Original Codex files are never modified.
-- The parser accepts `session_meta`, user `response_item/message` records, older `event_msg/user_message`, turn/context records, and public assistant reply markers. Duplicate event/response messages are deduplicated. Reads are bounded; incomplete or damaged scans stay neutral. This is a local file adapter, not a guaranteed public API. Archived/deleted chats and sessions that started outside the selected project are not imported.
-- Numeric usage reads new `event_msg/token_count` cumulative counters and `task_started` events. Input already includes cached input; output already includes reasoning output. Those subsets are not added twice. Resets become a baseline. Pause/resume attribution of in-flight requests is approximate.
-- Git review covers staged, unstaged, and untracked changes compared with HEAD. A review stores a content fingerprint; any edit invalidates it. Confirming rechecks the version. The first 200 files are shown, large previews are truncated, and symlinks are read as links. Committed changes are outside current review coverage. No AI attribution is claimed for individual lines.
-- Thinking checks are optional, self-reported notes. Quiet reminders default to about 20 minutes with changes present and wait when chat evidence already shows varied participation. The timer measures running-session time, not active reading or thought.
-- Pause stops background capture and refresh. Explicit Refresh or review confirmation still reads the relevant local source. The app pauses on sleep/quit and restores open sessions paused.
+Requests include up to eight recent user-message excerpts (900 characters each) and five relevant changed-code excerpts (2,400 characters each), scoped to this project. Common credential formats are redacted. No full project paths or unrelated chats are sent. Generating questions is the only action that sends this context to OpenAI; local color tracking needs no account.
 
-History uses an atomic JSON file with owner-only permissions:
+Three questions must each provide four distinct options, a valid answer, an explanation, and a source excerpt actually present in the supplied code. The app rejects malformed or incomplete results. Questions can still be semantically wrong; source validation is not proof of correctness. No code or model tools are executed.
 
-```text
-~/Library/Application Support/Meatcheck/history.json
+## The color
+
+The pet is a juice reserve: **full green → orange → low red**. Its tint and liquid level animate together over about three seconds; Reduce Motion makes updates immediate. Clicking the pet shows a colored dot with the current state (for example "You're driving", "Waiting for evidence", or "Codex not connected") and explains paused, unknown, or error states in one sentence. Without evidence the pet stays a neutral grey; it never guesses a color. **Refresh color** re-reads code and chats now (or reconnects Codex if reading failed).
+
+The local reader considers the latest 12 eligible user messages in the past seven days for this project. The latest six set the reserve: substantive contributions add 1 unit, weaker participation signals 0.45, and approvals/handoffs 0. Missing slots have a neutral 0.5 prior. Full green requires three distinct substantive contributions, varied reasoning and verification, and recent participation. Other evidence is capped at 0.70.
+
+Unknown or incomplete evidence is unscored. Idle time, token totals, and self-reported review marks do not drain or refill the color. English phrase rules can misread messages and cannot prove understanding. The color is a prompt to participate, not an assessment of coding ability.
+
+## Preview colors
+
+Right-click **Preview colors…** to choose green, orange, red, or scrub the slider. Demo values stay in memory and never change real tracking, evidence, or quiz outcomes. **Exit demo** restores the real color.
+
+## Local data and privacy
+
+No screen recording, clipboard monitoring, keystroke tracking, telemetry, or GitHub connection. Recent eligible chat text stays in memory and is cleared when analysis is disabled, the source is disconnected, the session ends, or the app quits. Original Codex logs are never modified.
+
+Local JSON history at `~/Library/Application Support/Meatcheck/history.json` retains existing usage counters, review/reflection records, project settings, exclusion hashes, and quiz scores/context hashes. Stats are no longer exposed in the interface. Questions, source snippets, and selected answers are not added to history. Corrupt history is preserved and writes are blocked rather than silently replacing it.
+
+Unsigned and ad-hoc local builds keep ChatGPT credentials only in process memory. They never construct a Keychain store or read, write, update, or delete Keychain entries. Connect once per app launch; public account registrations, tracking history, and scores remain saved. Existing Keychain entries from earlier builds are left untouched and old sessions can be revoked in ChatGPT Settings. Builds signed with a stable team identity use app-specific Keychain entries, with noninteractive queries and fresh items for new grants. Public connection metadata is stored with owner-only permissions under `~/Library/Application Support/Meatcheck/ChatGPT/accounts.json`. Sign-in checks PKCE, state, nonce, signed identity, and account binding. Disconnect removes local credentials and attempts remote revocation; an unconfirmed revocation prompts the user to remove access in ChatGPT Settings.
+
+AI questions call OpenAI's Responses API with `store:false`, streaming enabled, and no tools. OpenAI account data-handling rules still apply. The app rechecks code/conversation context before and after generation and before scoring.
+
+## Verify
+
+One command runs the unit tests and isolated project, quiz, preview, and sign-in checks.
+
+```sh
+./scripts/check.sh
 ```
 
-It saves project paths, usage totals, review fingerprints/timestamps, deliberately saved reflection notes, project opt-ins, and excluded-message hashes. It is local and unencrypted. Existing history migrates with chat analysis disabled. Corrupt history is preserved and writes are blocked rather than silently replacing it. Settings can open the folder.
+### Quick smoke test
 
-## Build and verify
+1. Pick a named project with recent Codex chats and uncommitted code changes. Settings shows whether Codex is connected.
+2. Click **Refresh color**. Check that the pet shows the chosen project's name and participation color. A project with too little chat evidence stays gray.
+3. When the pet is orange or red, click **Get color back** and connect ChatGPT if prompted. Answer all three questions correctly to see green.
+
+Individual checks:
 
 ```sh
 swift test
+./scripts/verify-demo.sh
+./scripts/verify-quiz.sh
+./scripts/verify-ai-quiz.sh
+./scripts/verify-projects.sh
+./scripts/verify-keychain.sh
+./scripts/verify-session-connection.sh
 ./scripts/build-app.sh
 codesign --verify --deep --strict dist/Meatcheck.app
 ```
 
-Core tests cover project/role/subagent boundaries, injected context, phrase rules, conservative color thresholds, approval context across turns, deduplication, partial records, exclusions, retention, damaged/replaced files, history migration, token accounting, review invalidation, reminders, and real Git repositories. Native smoke verification covers the compact transparent panel, review/reflection persistence, chat opt-in/exclusion, and paused restoration.
+The project check uses injected synthetic Codex homes and covers auto-connect to the conventional sessions folder, preserving a saved source, distinct multi-folder labels, unavailable projects, the actionable missing-Codex state, and instant recolor after **Connect Codex**. Core tests cover `CODEX_HOME`/sessions resolution, local parsing, project/role boundaries, conservative scoring, persistence, recovery expiry, source grounding, and mocked OAuth/stream handling. The isolated AI flow covers connection gating, direct test generation, duplicate-request prevention, cancellation, Python code, scoring, and metadata-only persistence. Tests use synthetic context and fake credentials, not real plan usage. The signed native app-bundle check verifies that local builds select a memory-only store and reject stale ready metadata without loading credentials or requesting a model. The separate native Keychain check creates only randomly scoped synthetic items, verifies cross-build denial without UI and a fresh protected save/read, and removes its test items. Set `MEATCHECK_SIGNING_IDENTITY` to a valid stable signing identity for packaged builds; without one the app remains locally ad-hoc signed and uses a memory-only connection until it quits.
 
-For isolated testing:
-
-```sh
-dist/Meatcheck.app/Contents/MacOS/Meatcheck --data-directory "$PWD/.build/ui-qa"
-```
-
-`Sources/Meatcheck` contains the floating panel and interface; `Sources/MeatcheckCore` contains local readers, evidence rules, Git snapshots, and persistence. `scripts/RenderViews.swift` renders synthetic fixture views without capturing the desktop. `outputs` contains previews and earlier design concepts.
+`scripts/RenderViews.swift` renders fixture previews. `outputs` also contains earlier design concepts. For isolated manual testing, launch the executable with `--data-directory "$PWD/.build/ui-qa"`.

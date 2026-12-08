@@ -15,14 +15,26 @@ enum Display {
     }
 }
 
-struct BuddyFace: View {
+/// Animating the scalar keeps every transition passing through orange, including a green-to-red jump.
+struct BuddyFace: View, Animatable {
     let mood: BuddyMood
-    private var bodyColor: Color { PetColors.body(mood) }
+    private var level: Double
+    private let hasEvidence: Bool
+    init(mood: BuddyMood, juiceLevel: Double?) {
+        self.mood = mood; level = juiceLevel ?? 0.5; hasEvidence = juiceLevel != nil
+    }
+    var animatableData: Double { get { level } set { level = newValue } }
+    private var bodyColor: Color { PetColors.juice(hasEvidence ? level : nil) }
     var body: some View {
         ZStack {
             Ellipse().fill(Color.black.opacity(0.07)).frame(width: 62, height: 8).offset(y: 33)
-            RoundedRectangle(cornerRadius: 24).fill(bodyColor.gradient).frame(width: 72, height: 63)
-                .rotationEffect(.degrees(-5))
+            ZStack {
+                RoundedRectangle(cornerRadius: 24).fill(.white.opacity(hasEvidence ? 0.74 : 0.40))
+                RoundedRectangle(cornerRadius: 24).fill(bodyColor.opacity(hasEvidence ? 0.35 : 0.05))
+                if hasEvidence { JuiceSurface(level: level).fill(bodyColor.gradient).clipShape(RoundedRectangle(cornerRadius: 24)) }
+                RoundedRectangle(cornerRadius: 24).strokeBorder(bodyColor.opacity(hasEvidence ? 0.65 : 0.30), lineWidth: 1)
+                Capsule().fill(.white.opacity(0.30)).frame(width: 5, height: 21).rotationEffect(.degrees(12)).offset(x: -23, y: -10)
+            }.frame(width: 72, height: 63).rotationEffect(.degrees(-5))
             HStack(spacing: 24) {
                 Capsule().fill(bodyColor.gradient).frame(width: 10, height: 15)
                 Capsule().fill(bodyColor.gradient).frame(width: 10, height: 15)
@@ -31,48 +43,44 @@ struct BuddyFace: View {
                 Capsule().fill(Palette.face).frame(width: 6, height: eyeHeight)
                 Capsule().fill(Palette.face).frame(width: 6, height: eyeHeight)
             }.offset(y: -1)
-            if mood == .driving {
+            if hasEvidence && level >= 0.75 && mood != .paused {
                 Image(systemName: "mouth").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.face).offset(y: 15)
             } else {
-                Capsule().fill(Palette.face).frame(width: mood == .passenger ? 5 : 9, height: mood == .passenger ? 5 : 2).offset(y: 15)
+                Capsule().fill(Palette.face).frame(width: hasEvidence && level <= 0.25 ? 5 : 9, height: hasEvidence && level <= 0.25 ? 5 : 2).offset(y: 15)
             }
             HStack(spacing: 39) {
-                Ellipse().fill(Color(red: 0.82, green: 0.58, blue: 0.51).opacity(0.5)).frame(width: 9, height: 4)
-                Ellipse().fill(Color(red: 0.82, green: 0.58, blue: 0.51).opacity(0.5)).frame(width: 9, height: 4)
+                Ellipse().fill(.white.opacity(0.24)).frame(width: 9, height: 4)
+                Ellipse().fill(.white.opacity(0.24)).frame(width: 9, height: 4)
             }.offset(y: 9)
         }.frame(width: 84, height: 76).accessibilityHidden(true)
     }
-    private var eyeHeight: CGFloat {
-        switch mood { case .passenger, .paused: return 3; case .cruise: return 6; default: return 10 }
+    private var eyeHeight: CGFloat { mood == .paused ? 3 : (!hasEvidence || level >= 0.75 ? 10 : (level <= 0.25 ? 3 : 6)) }
+}
+
+private struct JuiceSurface: Shape {
+    let level: Double
+    func path(in rect: CGRect) -> Path {
+        let fill = max(0.12, min(1, level))
+        let y = rect.height * (1 - fill)
+        var path = Path()
+        path.move(to: CGPoint(x: 0, y: y))
+        path.addCurve(to: CGPoint(x: rect.width, y: y), control1: CGPoint(x: rect.width * 0.33, y: y - 3), control2: CGPoint(x: rect.width * 0.66, y: y + 3))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY)); path.closeSubpath()
+        return path
     }
 }
 
 struct DetailsView: View {
     @ObservedObject var store: AppStore
     var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Your evidence").font(.title2.weight(.semibold))
-                    Text(store.session.map { "\($0.projectName) · \(store.paused ? "paused" : "session in progress")" } ?? "Start a project session to collect evidence.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(store.session == nil ? "Choose project…" : "Switch project…", action: store.chooseProject)
-            }
-            Picker("View", selection: $store.selectedTab) {
-                ForEach(DetailTab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
-            }.pickerStyle(.segmented).labelsHidden()
-            Group {
-                switch store.selectedTab {
-                case .evidence: ChatEvidenceView(store: store)
-                case .review: ReviewView(store: store)
-                case .checks: ChecksView(store: store)
-                case .history: HistoryView(store: store)
-                case .settings: SettingsView(store: store)
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }.padding(20).frame(minWidth: 610, minHeight: 410).background(Color(nsColor: .windowBackgroundColor))
+        Group {
+            if store.selectedTab == .projects { CodexProjectPickerView(store: store) }
+            else if store.selectedTab == .settings { SettingsView(store: store) }
+            else if store.selectedTab == .setup { SetupView(store: store) }
+            else { QuizView(store: store) }
+        }.padding(22).frame(minWidth: 396, minHeight: 396)
+            .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -196,6 +204,10 @@ struct HistoryView: View {
                                 Text("\(session.usage.input.formatted()) input · \(session.usage.output.formatted()) output · \(session.usage.turns) AI turns")
                                 Text("Cached input (included in input): \(session.usage.cachedInput.formatted())").font(.caption).foregroundStyle(.secondary)
                                 Text("\(session.reviews.count) version-specific review records · \(session.answeredCheckCount) explanations")
+                                ForEach(store.data.quizRecords.filter { $0.sessionID == session.id }) { record in
+                                    Text("Code check: \(record.score)/\(record.total) · \(record.passed ? "passed" : "not passed") · \(record.completedAt.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                                 ForEach(session.checks.filter(\.isAnswered)) { check in
                                     Text(check.prompt).font(.callout.weight(.medium))
                                     Text(check.answer).font(.callout).textSelection(.enabled)
@@ -220,61 +232,153 @@ struct HistoryView: View {
     }
 }
 
+/// Shared status rows: one line per connection with a single action each.
+struct SetupRows: View {
+    @ObservedObject var store: AppStore
+    var includeChatGPT = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            row(done: store.codexConnected && store.codexSetupIssue == nil, title: "Codex",
+                detail: store.codexSetupIssue ?? (store.codexConnected ? "Local chat history connected." : "Uses local Codex chats to color the pet.")) {
+                Button(store.codexConnected && store.codexSetupIssue == nil ? "Reconnect" : "Connect Codex", action: store.connectCodex)
+                    .disabled(!store.canWrite)
+            }
+            row(done: store.session != nil, title: "Project",
+                detail: store.session?.projectName ?? "Pick one of your saved Codex projects.") {
+                Button(store.session == nil ? "Choose…" : "Change…", action: store.chooseProject).disabled(!store.canWrite)
+            }
+            if includeChatGPT {
+                row(done: store.planReady, title: "ChatGPT · optional",
+                    detail: chatGPTStatus) {
+                    if store.connectingPlan { Button("Cancel", action: store.cancelPlanSignIn) }
+                    else if !store.planReady {
+                        Button("Continue with ChatGPT") { store.connectPlan(existingID: store.activePlanID ?? (store.planAccounts.count == 1 ? store.planAccounts.first?.id : nil)) }
+                            .disabled(store.disconnectingPlan || store.generatingQuiz)
+                    }
+                }
+            }
+        }
+    }
+    private var chatGPTStatus: String {
+        if store.connectingPlan { return "Finish sign-in in your browser." }
+        if store.planReady { return store.activePlanAccount?.email ?? "Connected" }
+        return "Used for the three-question color check."
+    }
+
+    private func row<Action: View>(done: Bool, title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? Color.green : Color.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            action()
+        }
+    }
+}
+
+/// Welcome/setup, reachable from the pet and from Settings.
+struct SetupView: View {
+    @ObservedObject var store: AppStore
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Welcome to Meatcheck").font(.title3.weight(.semibold))
+                Text("Your pet shows how involved you are in one Codex project: green when you're reasoning, orange, then red when you're mostly handing off. Chats are read on this Mac only.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                SetupRows(store: store)
+                if let error = store.connectionError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
+                Text("Click the pet any time to see your color. Get color back asks three quick questions about your recent code.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.padding(2)
+        }
+        .alert("You're using your ChatGPT plan", isPresented: $store.showPlanWelcome) {
+            Button("Got it", role: .cancel) { }
+        } message: {
+            Text("Get color back uses eligible usage in your ChatGPT plan or available credits. Manage Meatcheck's access in ChatGPT Settings.")
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var store: AppStore
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                if let error = store.storageError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-                GroupBox("Codex usage") {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text(store.usageStatus).font(.headline)
-                        Text(store.data.codexDirectory ?? "Connect your local Codex sessions folder to count new usage for the selected Git project.")
-                            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                        HStack {
-                            Button(store.data.codexDirectory == nil ? "Connect Codex…" : "Change folder…", action: store.connectCodex)
-                            if store.data.codexDirectory != nil { Button("Disconnect", action: store.disconnectCodex) }
-                        }
-                        Text("Counts only new events while capture is running. Input includes cached input; output includes reasoning tokens. Existing history is not imported. Usage may arrive after a turn completes.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if let error = store.usageError { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                HStack {
+                    Text("Settings").font(.title3.weight(.semibold))
+                    Spacer()
+                    Button("Setup guide", action: store.showSetup).buttonStyle(.link)
                 }
-                GroupBox("Local chat evidence") {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Toggle("Analyze this project’s Codex conversations", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
-                            .disabled(store.session == nil || !store.canWrite)
-                        Text("Looks at the latest 12 user messages from the past 7 days, scoped to this project. English phrase rules run on this Mac. Text stays in memory and is cleared when disabled or the app closes. No chat text is copied into history.")
-                            .font(.callout).foregroundStyle(.secondary)
-                        Button("Inspect chat evidence") { store.selectedTab = .evidence }
-                        Text("GitHub: not connected. Optional for a later version.").font(.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                }
-                GroupBox("Your buddy") {
-                    VStack(alignment: .leading, spacing: 11) {
-                        Toggle("Keep the widget above other windows", isOn: Binding(get: { store.data.alwaysOnTop }, set: store.setPin))
-                        Picker("Understanding check", selection: Binding(get: { store.data.reminderMinutes }, set: store.setInterval)) {
-                            Text("Only when I ask").tag(0)
-                            Text("About every 10 minutes").tag(10)
-                            Text("About every 20 minutes").tag(20)
-                            Text("About every 30 minutes").tag(30)
-                        }.frame(maxWidth: 410)
-                        Text("Checks appear quietly while a session has code changes; reminders wait when recent chats already show varied participation. No notifications or forced interruptions. Sessions resume paused after restarting or sleep.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                }
-                GroupBox("How the mood works") {
-                    Text("Mint: at least two recent messages show three different participation signals, including a hypothesis, reasoned decision, challenge, or verification. Honey: some signals, with limited evidence. Coral: the latest four or more replies are brief approvals following assistant replies. Pale blue: too little or unavailable evidence. Blue-gray: paused. Token totals and review counts never determine the body color. These rules do not prove understanding, authorship, or code quality.")
-                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                }
-                GroupBox("Local by default") {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("Reads the selected project’s Git changes and numeric Codex counters. Optional chat evidence reads scoped user messages in memory. History saves usage totals, paths, review fingerprints, reflection notes, preferences, and hashes of excluded messages. No clipboard, screen recording, keystroke tracking, or network calls.")
-                            .font(.callout).foregroundStyle(.secondary)
-                        Button("Open local history folder") { NSWorkspace.shared.open(store.dataDirectory) }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                }
+                if let error = store.storageError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
+                SetupRows(store: store, includeChatGPT: false)
+                Toggle("Color from this project's Codex chats", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
+                    .disabled(store.session == nil || !store.canWrite)
+                if let error = store.conversationError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
+                if store.codexConnected { Button("Disconnect Codex", action: store.disconnectCodex).buttonStyle(.link) }
+                Divider()
+                PlanConnectionView(store: store)
+                Toggle("Keep pet on top", isOn: Binding(get: { store.data.alwaysOnTop }, set: store.setPin))
+                Text("Colors come from this project's Codex chats, read on this Mac. No screen or clipboard access. Chat and code excerpts go to OpenAI only when you choose Get color back.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(2)
         }
+    }
+}
+
+struct CodexProjectPickerView: View {
+    @ObservedObject var store: AppStore
+    @State private var search = ""
+    private var matches: [CodexProject] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.codexProjects.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Choose Codex project").font(.title3.weight(.semibold))
+                Spacer()
+                Button { Task { await store.refreshCodexProjects() } } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Refresh projects").disabled(store.loadingProjects || store.choosingProject)
+            }
+            if store.codexProjects.count > 6 || !search.isEmpty {
+                TextField("Search projects", text: $search).textFieldStyle(.roundedBorder)
+            }
+            if store.loadingProjects { ProgressView("Reading projects…").controlSize(.small) }
+            if let error = store.projectListError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(matches) { project in
+                        Button { Task { await store.selectCodexProject(project) } } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: project.available ? "folder" : "icloud.slash").foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(project.label).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                                    if project.label != project.name {
+                                        Text((project.path as NSString).abbreviatingWithTildeInPath)
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                                    }
+                                    if project.folderCount > 1 {
+                                        Text("Tracks this workspace only.").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    if !project.available { Text("Unavailable on this Mac").font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer(minLength: 4)
+                                if store.session?.projectPath == project.path { Image(systemName: "checkmark").foregroundStyle(.green) }
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
+                        }.buttonStyle(.plain).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+                            .disabled(!project.available || store.choosingProject)
+                            .accessibilityLabel("Track \(project.label)\(project.available ? "" : ", not on this Mac")")
+                    }
+                    if matches.isEmpty && !store.loadingProjects && store.projectListError == nil {
+                        Text(search.isEmpty ? "No Codex projects yet. Add a project in Codex, then refresh." : "No matching projects.")
+                            .font(.callout).foregroundStyle(.secondary).padding(.vertical, 20)
+                    }
+                }
+            }
+            Text("Projects come from Codex. Choosing one connects Codex's local chats and colors your pet from that project only. Code questions need a Git repository.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.task { await store.refreshCodexProjects() }
     }
 }
