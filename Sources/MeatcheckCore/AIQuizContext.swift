@@ -23,7 +23,7 @@ public struct AIQuizContext {
     }
     public var characterCount: Int { chats.reduce(0) { $0 + $1.text.count } + code.reduce(0) { $0 + $1.text.count } }
     public var prompt: String {
-        let object: [String: Any] = ["project": session.projectName,
+        let object: [String: Any] = ["project": String(session.projectName.prefix(200)),
             "user_messages": chats.map { ["text": $0.text] }, "code": code.map { ["path": $0.path, "excerpt": $0.text] }]
         let bytes = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         return String(decoding: bytes, as: UTF8.self)
@@ -77,14 +77,14 @@ public enum AIQuizContextBuilder {
     }
 }
 public enum AIQuizError: LocalizedError {
-    case context(String), connection(String), reconnect, invalidQuestions, interrupted, usageLimit
+    case context(String), connection(String), invalidQuestions, interrupted, busy, notConfigured
     public var errorDescription: String? {
         switch self {
         case .context(let text), .connection(let text): return text
-        case .reconnect: return "Your saved connection is unavailable. Reconnect with ChatGPT in your browser; no Mac password is needed."
         case .invalidQuestions: return "The generated questions weren't reliably grounded in the selected code. Review the context and try again. No color change was applied."
         case .interrupted: return "The response didn't finish. No quiz or refill was created. Try again."
-        case .usageLimit: return "ChatGPT plan usage is unavailable or at its limit. Open Manage usage to review access and limits."
+        case .busy: return "The question service is busy. Wait a minute, then try again. No color change was applied."
+        case .notConfigured: return "Code checks aren't available in this build of Meatcheck."
         }
     }
 }

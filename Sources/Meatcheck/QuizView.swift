@@ -17,13 +17,13 @@ struct QuizView: View {
                 } else if store.session == nil {
                     Text("Choose a project first.").foregroundStyle(.secondary)
                     Button("Choose project…", action: store.chooseProject)
-                } else if !store.codexConnected || !store.conversationEnabled {
-                    Text(store.codexConnected ? "Turn on chat coloring for this project" : "Connect Codex first").font(.headline)
-                    Text("The test is based on this project's recent Codex chats, read on this Mac.")
+                } else if !store.sourcesConnected || !store.conversationEnabled {
+                    Text(store.sourcesConnected ? "Turn on chat coloring for this project" : "Connect your agents first").font(.headline)
+                    Text("The test is based on this project's recent \(store.agentNames) chats, read on this Mac.")
                         .font(.callout).foregroundStyle(.secondary)
-                    if let issue = store.codexSetupIssue { Text(issue).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
-                    if !store.codexConnected {
-                        Button("Connect Codex", action: store.connectCodex).buttonStyle(.borderedProminent)
+                    if let issue = store.codexSetupIssue, store.selectedAgents.contains(.codex) { Text(issue).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
+                    if !store.sourcesConnected {
+                        Button(store.selectedAgents == [.codex] ? "Connect Codex" : "Connect agents", action: store.connectAgents).buttonStyle(.borderedProminent)
                     } else {
                         Button("Allow local chat analysis") { store.setConversationEnabled(true); startTest() }
                             .buttonStyle(.borderedProminent)
@@ -39,8 +39,10 @@ struct QuizView: View {
                     if store.generatingQuiz { Button("Cancel", action: store.cancelQuizGeneration).buttonStyle(.link) }
                 } else if !store.needsCodeCheck {
                     Text(store.petMessage).foregroundStyle(.secondary)
-                    if store.conversationError != nil { Button("Connect Codex again", action: store.connectCodex) }
-                } else if !store.planReady {
+                    if store.conversationError != nil { Button("Reconnect", action: store.connectAgents) }
+                } else if !store.quizServiceAvailable {
+                    Text(AIQuizError.notConfigured.localizedDescription).foregroundStyle(.secondary)
+                } else if !store.quizSharingAccepted {
                     permission
                 } else if let error = store.quizError {
                     Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
@@ -55,38 +57,20 @@ struct QuizView: View {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
         }
         .task { await store.startRecoveryTest() }
-        .onChange(of: store.connectingPlan) { connecting in
-            if !connecting && store.planReady { startTest() }
-        }
         .onChange(of: store.quiz?.id) { _ in answers = [:]; questionIndex = 0 }
         .onChange(of: store.session?.id) { _ in startTest() }
         .onChange(of: store.data.codexDirectory) { _ in startTest() }
-        .alert("You're using your ChatGPT plan", isPresented: $store.showPlanWelcome) {
-            Button("Got it", role: .cancel) { }
-        } message: {
-            Text("This test uses eligible usage in your ChatGPT plan or available credits. You can manage Meatcheck's access in ChatGPT Settings.")
-        }
     }
 
     private var permission: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: "lock.shield").font(.system(size: 28)).foregroundStyle(.secondary)
-            Text(store.activePlanAccount == nil ? "Connect to start your test" : "Reconnect to start your test").font(.headline)
-            Text("Allow Meatcheck to send recent chat and code excerpts from this project to OpenAI to make three questions. This uses your ChatGPT plan. No screen access.")
+            Text("Send excerpts to make your test?").font(.headline)
+            Text("To write three questions, Meatcheck sends up to 8 of your recent messages and 5 short excerpts of changed code from this project to Meatcheck's question service, which uses Claude by Anthropic. Common credential formats are removed first. Nothing else leaves your Mac, and no account is needed.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if store.connectingPlan {
-                ProgressView("Finish connecting in your browser…").controlSize(.small)
-                Button("Cancel", action: store.cancelPlanSignIn)
-            } else {
-                Button("Continue with ChatGPT", action: connect).buttonStyle(.borderedProminent).tint(.primary)
-                    .disabled(store.disconnectingPlan)
-            }
-            if let error = store.connectionError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
-            if store.planSessionOnly {
-                Text("Your connection lasts until you quit Meatcheck. No Keychain access or Mac password. Tracking history stays saved.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Text("Your test starts after you approve access. Local color tracking works without a connection.")
+            Button("Allow and start test") { store.setQuizSharing(true); startTest() }.buttonStyle(.borderedProminent).tint(.primary)
+                .disabled(!store.canWrite)
+            Text("You can turn this off in Settings. Local color tracking never sends anything.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -164,9 +148,5 @@ struct QuizView: View {
         }
     }
 
-    private func connect() {
-        let existing = store.activePlanID ?? (store.planAccounts.count == 1 ? store.planAccounts.first?.id : nil)
-        store.connectPlan(existingID: existing)
-    }
     private func startTest() { Task { await store.startRecoveryTest() } }
 }

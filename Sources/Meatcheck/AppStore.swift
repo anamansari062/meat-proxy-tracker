@@ -19,20 +19,11 @@ final class AppStore: ObservableObject {
     @Published private(set) var conversation: ConversationReport?
     @Published private(set) var analyzingConversation = false
     @Published private(set) var conversationError: String?
-    @Published private(set) var planSessionOnly = false
-    @Published private(set) var planAccounts: [PlanAccount] = []
-    @Published private(set) var activePlanID: String?
-    @Published private(set) var planModels: [PlanModel] = []
-    @Published var selectedPlanModel = ""
-    @Published private(set) var connectingPlan = false
-    @Published private(set) var disconnectingPlan = false
-    @Published private(set) var connectionError: String?
     @Published private(set) var quizContext: AIQuizContext?
     @Published var selectedQuizChats: Set<String> = []
     @Published var selectedQuizPaths: Set<String> = []
     @Published private(set) var generatingQuiz = false
     @Published private(set) var startingRecoveryTest = false
-    @Published var showPlanWelcome = false
     @Published private(set) var quiz: UnderstandingQuiz?
     @Published private(set) var quizOutcome: QuizOutcome?
     @Published private(set) var quizError: String?
@@ -135,8 +126,8 @@ final class AppStore: ObservableObject {
     func previewJuice(_ level: Double) { demoJuice = min(1, max(0, level.isFinite ? level : 0.5)); onSummaryChanged?() }
     func endPreview() { demoJuice = nil; onSummaryChanged?() }
     private let history: HistoryStore
-    private let plan: any QuizPlanProvider
-    private var connectTask: Task<Void, Never>?
+    /// Meatcheck's question service; nil when this build has none configured.
+    private let quizService: (any QuizGenerator)?
     private var generateTask: Task<Void, Never>?
     private let monitor = CodexUsageMonitor()
     private let conversationReader = ConversationHistoryReader()
@@ -151,7 +142,7 @@ final class AppStore: ObservableObject {
     private var sleepObserver: NSObjectProtocol?
     private var historyReadable = true
 
-    init(quizPlan: (any QuizPlanProvider)? = nil, projectStateFile: URL? = nil, codexHome: URL? = nil, agentHome: URL? = nil) {
+    init(quizService: (any QuizGenerator)? = HostedQuizService.fromBundle(), projectStateFile: URL? = nil, codexHome: URL? = nil, agentHome: URL? = nil) {
         self.projectStateFile = projectStateFile
         injectedCodexHome = codexHome
         self.agentHome = agentHome ?? FileManager.default.homeDirectoryForCurrentUser
@@ -165,11 +156,10 @@ final class AppStore: ObservableObject {
             directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Meatcheck", isDirectory: true)
         }
         history = HistoryStore(file: directory.appendingPathComponent("history.json"))
-        plan = quizPlan ?? ChatGPTPlanConnection(directory: directory.appendingPathComponent("ChatGPT"))
+        self.quizService = quizService
         do { data = try history.load() }
         catch { historyReadable = false; storageError = "History could not be read. The original file has been preserved: \(error.localizedDescription)" }
         if data.codexDirectory != nil { usageStatus = "Paused · resume to capture" }
-        Task { await refreshPlan(loadModels: false) }
     }
     var session: WorkSession? { data.sessions.first { $0.id == data.activeSessionID } }
     var changes: [FileChange] { snapshot?.changes ?? [] }
@@ -193,61 +183,14 @@ final class AppStore: ObservableObject {
         guard conversationEnabled, conversationError == nil, let report = conversation, report.complete else { return false }
         return [.cruise, .passenger].contains(report.mood) && activeRecovery == nil
     }
-    var canStartQuiz: Bool { needsCodeCheck && canWrite && storageError == nil && demoJuice == nil && quizCooldown == 0 && !preparingQuiz && !gradingQuiz && !generatingQuiz && !connectingPlan && !disconnectingPlan }
-    var activePlanAccount: PlanAccount? { planAccounts.first { $0.id == activePlanID } }
-    var planReady: Bool { activePlanAccount?.connected == true && activePlanAccount?.sharing == true }
-    private func applyPlan(_ state: PlanConnectionState, includesModels: Bool = true) {
-        let previousID = activePlanID
-        planAccounts = state.accounts; activePlanID = state.activeID; planSessionOnly = state.sessionOnly
-        if includesModels || previousID != state.activeID || !planReady {
-            planModels = state.models
-            if !state.models.contains(where: { $0.slug == selectedPlanModel }) { selectedPlanModel = state.models.first?.slug ?? "" }
-        }
-    }
-    @discardableResult
-    func refreshPlan(loadModels: Bool = true) async -> Bool {
-        do { applyPlan(try await plan.state(loadModels: loadModels), includesModels: loadModels); connectionError = nil; return true }
-        catch {
-            connectionError = error.localizedDescription
-            if let state = try? await plan.state(loadModels: false) { applyPlan(state, includesModels: false) }
-            return false
-        }
-    }
-    private func presentPlanWelcomeIfNeeded() {
-        if planReady && !data.planWelcomeShown { data.planWelcomeShown = true; persist(); showPlanWelcome = true }
-    }
-    func connectPlan(existingID: String? = nil) {
-        guard !connectingPlan, !disconnectingPlan else { return }
-        connectingPlan = true; connectionError = nil
-        generateTask?.cancel(); clearQuiz()
-        connectTask = Task { [weak self] in
-            guard let self else { return }
-            defer { connectingPlan = false }
-            do {
-                let state = try await plan.signIn(existingID: existingID, open: { url in
-                    let opened = await MainActor.run { NSWorkspace.shared.open(url) }
-                    if !opened { throw AIQuizError.connection("Couldn't open your browser. Try signing in again.") }
-                })
-                applyPlan(state)
-                presentPlanWelcomeIfNeeded()
-            } catch is CancellationError { connectionError = "Sign-in cancelled."; await refreshPlan(loadModels: false) }
-            catch { connectionError = error.localizedDescription; if let state = try? await plan.state(loadModels: false) { applyPlan(state, includesModels: false); presentPlanWelcomeIfNeeded() } }
-        }
-    }
-    func cancelPlanSignIn() { connectTask?.cancel(); Task { await plan.cancelSignIn() } }
-    func selectPlan(_ id: String) {
-        guard !connectingPlan, !disconnectingPlan, !generatingQuiz else { return }
-        clearQuiz()
-        Task { do { applyPlan(try await plan.select(id)); connectionError = nil } catch { connectionError = error.localizedDescription } }
-    }
-    func disconnectPlan() {
-        guard !connectingPlan, !disconnectingPlan else { return }
-        generateTask?.cancel(); connectTask?.cancel(); clearQuiz(); disconnectingPlan = true
-        Task {
-            defer { disconnectingPlan = false }
-            do { applyPlan(try await plan.disconnect()); connectionError = nil }
-            catch { connectionError = error.localizedDescription; if let state = try? await plan.state(loadModels: false) { applyPlan(state, includesModels: false) } }
-        }
+    var canStartQuiz: Bool { needsCodeCheck && canWrite && storageError == nil && demoJuice == nil && quizCooldown == 0 && !preparingQuiz && !gradingQuiz && !generatingQuiz }
+    var quizServiceAvailable: Bool { quizService != nil }
+    var quizSharingAccepted: Bool { data.quizSharingAccepted }
+    /// One-time consent before any chat or code excerpt leaves this Mac. Turning it off stops future requests.
+    func setQuizSharing(_ accepted: Bool) {
+        guard canWrite, data.quizSharingAccepted != accepted else { return }
+        if !accepted { generateTask?.cancel(); clearQuiz() }
+        data.quizSharingAccepted = accepted; persist()
     }
     private func clearQuiz() { quizRevision += 1; quiz = nil; quizOutcome = nil; quizError = nil; quizContext = nil; selectedQuizChats = []; selectedQuizPaths = []; generateTask?.cancel() }
     func prepareQuizContext() async {
@@ -266,11 +209,11 @@ final class AppStore: ObservableObject {
         } catch { if expected == generation, revision == quizRevision { quizError = error.localizedDescription } }
     }
     func generateContextQuiz() {
-        guard canStartQuiz, planReady, !selectedPlanModel.isEmpty, let draft = quizContext else { return }
+        guard canStartQuiz, let quizService, data.quizSharingAccepted, let draft = quizContext else { return }
         let selected = draft.selecting(chats: selectedQuizChats, paths: selectedQuizPaths)
         guard !selected.chats.isEmpty, !selected.code.isEmpty else { quizError = "Select at least one chat excerpt and one code excerpt."; return }
         generatingQuiz = true; quizError = nil; quiz = nil; quizOutcome = nil
-        let expected = generation, revision = quizRevision, model = selectedPlanModel
+        let expected = generation, revision = quizRevision
         generateTask = Task {
             defer { generatingQuiz = false }
             do {
@@ -281,7 +224,7 @@ final class AppStore: ObservableObject {
                     quizContext = nil; quizError = "The code or chat changed since review. Refresh the context before generating questions."; return
                 }
                 try Task.checkCancellation()
-                let generated = try await plan.generate(context: selected, model: model)
+                let generated = try await quizService.generate(context: selected)
                 let fresh = try await Task.detached(priority: .utility) { try GitRepository.snapshot(at: URL(fileURLWithPath: selected.session.projectPath)) }.value
                 guard generation == expected, revision == quizRevision, conversationEnabled else { return }
                 guard QuizBuilder.context(changes: fresh.changes, totalCount: fresh.totalCount) == selected.codeContext,
@@ -293,7 +236,6 @@ final class AppStore: ObservableObject {
             catch {
                 if generation == expected, revision == quizRevision {
                     quizError = error.localizedDescription
-                    if let state = try? await plan.state(loadModels: false) { applyPlan(state, includesModels: false) }
                 }
             }
         }
@@ -305,9 +247,9 @@ final class AppStore: ObservableObject {
         startingRecoveryTest = true; defer { startingRecoveryTest = false }
         await refreshConversation(force: true)
         guard !Task.isCancelled, needsCodeCheck else { return }
-        guard await refreshPlan() else { quizError = connectionError; return }
-        guard !Task.isCancelled, planReady, canStartQuiz else { return }
-        guard !selectedPlanModel.isEmpty else { quizError = "No question model is available for this account. Try reconnecting in Settings."; return }
+        guard quizService != nil else { quizError = AIQuizError.notConfigured.localizedDescription; return }
+        // The test view asks for consent first; nothing is sent until then.
+        guard !Task.isCancelled, data.quizSharingAccepted, canStartQuiz else { return }
         await prepareQuizContext()
         guard quizContext != nil else { return }
         generateContextQuiz()

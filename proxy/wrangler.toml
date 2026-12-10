@@ -1,0 +1,14 @@
+name = "meatcheck-quiz"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Per-IP limit on quiz generations. Each call is one Claude Opus 5.5 request.
+[[ratelimits]]
+name = "QUIZ_LIMITER"
+namespace_id = "1001"
+simple = { limit = 6, period = 60 }
+
+# Secrets (never commit them):
+#   wrangler secret put ANTHROPIC_API_KEY
+#   wrangler secret put APP_TOKEN

@@ -235,7 +235,6 @@ struct HistoryView: View {
 /// Shared status rows: one line per connection with a single action each.
 struct SetupRows: View {
     @ObservedObject var store: AppStore
-    var includeChatGPT = true
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             AgentPicker(store: store)
@@ -243,22 +242,7 @@ struct SetupRows: View {
                 detail: store.session?.projectName ?? "Pick a project you've used with \(store.agentNames).") {
                 Button(store.session == nil ? "Choose…" : "Change…", action: store.chooseProject).disabled(!store.canWrite)
             }
-            if includeChatGPT {
-                row(done: store.planReady, title: "ChatGPT · optional",
-                    detail: chatGPTStatus) {
-                    if store.connectingPlan { Button("Cancel", action: store.cancelPlanSignIn) }
-                    else if !store.planReady {
-                        Button("Continue with ChatGPT") { store.connectPlan(existingID: store.activePlanID ?? (store.planAccounts.count == 1 ? store.planAccounts.first?.id : nil)) }
-                            .disabled(store.disconnectingPlan || store.generatingQuiz)
-                    }
-                }
-            }
         }
-    }
-    private var chatGPTStatus: String {
-        if store.connectingPlan { return "Finish sign-in in your browser." }
-        if store.planReady { return store.activePlanAccount?.email ?? "Connected" }
-        return "Used for the three-question color check."
     }
 
     private func row<Action: View>(done: Bool, title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
@@ -329,15 +313,9 @@ struct SetupView: View {
                 Text("Your pet shows how involved you are in one project across Codex, Claude Code, and Gemini CLI: green when you're reasoning, orange, then red when you're mostly handing off. Chats are read on this Mac only.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 SetupRows(store: store)
-                if let error = store.connectionError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
                 Text("Click the pet any time to see your color. Get color back asks three quick questions about your recent code.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(2)
-        }
-        .alert("You're using your ChatGPT plan", isPresented: $store.showPlanWelcome) {
-            Button("Got it", role: .cancel) { }
-        } message: {
-            Text("Get color back uses eligible usage in your ChatGPT plan or available credits. Manage Meatcheck's access in ChatGPT Settings.")
         }
     }
 }
@@ -353,15 +331,25 @@ struct SettingsView: View {
                     Button("Setup guide", action: store.showSetup).buttonStyle(.link)
                 }
                 if let error = store.storageError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
-                SetupRows(store: store, includeChatGPT: false)
+                SetupRows(store: store)
                 Toggle("Color from this project's agent chats", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
                     .disabled(store.session == nil || !store.canWrite)
                 if let error = store.conversationError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
                 if store.codexConnected { Button("Disconnect Codex", action: store.disconnectCodex).buttonStyle(.link) }
                 Divider()
-                PlanConnectionView(store: store)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Get color back").font(.headline)
+                    if store.quizServiceAvailable {
+                        Toggle("Allow sending chat and code excerpts for code checks", isOn: Binding(get: { store.quizSharingAccepted }, set: store.setQuizSharing))
+                            .disabled(!store.canWrite)
+                        Text("Up to 8 recent messages and 5 code excerpts go to Meatcheck's question service (Claude by Anthropic) only when you start a test. No account needed.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(AIQuizError.notConfigured.localizedDescription).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 Toggle("Keep pet on top", isOn: Binding(get: { store.data.alwaysOnTop }, set: store.setPin))
-                Text("Colors come from this project's chats with the checked agents, read on this Mac. No screen or clipboard access. Chat and code excerpts go to OpenAI only when you choose Get color back.")
+                Text("Colors come from this project's chats with the checked agents, read on this Mac. No screen or clipboard access. Chat and code excerpts leave your Mac only when you start a Get color back test.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(2)
         }

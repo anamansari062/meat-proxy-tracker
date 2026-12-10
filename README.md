@@ -28,8 +28,8 @@ At least one agent stays checked. Every adapter is read-only and never modifies 
 - **Gemini CLI**: user messages in session files of the project's temp folder (matched by the SHA-256 of the project path or a recorded project root). Subagent sessions are skipped. This adapter has been tested only against synthetic data in the documented format, not a live Gemini CLI install.
 - Prompts that another agent sends through a host app (for example, a delegated child thread) look like typed prompts and may be counted.
 - **Codex** is found at `$CODEX_HOME/sessions`, or `~/.codex/sessions` by default. A previously saved sessions folder that still exists is kept. If nothing is found, the pet says so and shows **Connect Codex**; open Codex, chat in a project, then click it. Connecting immediately recolors the selected project.
-- **ChatGPT is optional.** It is only used by Get color back. Local colors never need it.
-- The **Setup guide** (pet's "How it works" link, right-click menu, or Settings) shows three rows: Codex, Project, ChatGPT, each with one button. **Settings** has the same Codex/Project rows, the per-project chat-coloring toggle, Disconnect Codex, and the ChatGPT connection.
+- **No account is needed.** Local colors never leave the Mac. Only Get color back sends excerpts, and only after you allow it.
+- The **Setup guide** (pet's "How it works" link, right-click menu, or Settings) shows the agent and project rows, each with one button. **Settings** has the same rows, the per-project chat-coloring toggle, Disconnect Codex, and the **Get color back** sharing toggle.
 
 Project names come from Codex when it knows the folder, otherwise from the folder name. With more than one agent checked, each row shows which agents have used that folder. Claude Code and Gemini CLI entries in hidden home folders (for example `~/.codex/worktrees` or scratch spaces) and in `~/Library` are left out. When a project has several local folders, each row is labeled `Name · folder` (or `Name · parent/folder` if folder names match). The row shows the corresponding local path for each choice. Meatcheck lists projects with saved local workspaces and disables workspaces unavailable on this Mac. Choosing the current project again resumes the same session. Existing opt-ins and history are preserved. Sessions restart paused; click **Resume** when ready.
 
@@ -39,16 +39,17 @@ The Codex part of the list is a read-only adapter for Codex's saved project meta
 
 Click the pet, then **Get color back**. It opens a small test window directly.
 
-- If disconnected, the window asks permission to use bounded excerpts of recent project chat and code to make questions with your ChatGPT plan. **Continue with ChatGPT** opens the browser sign-in and approval flow. The test starts after approval.
-- If connected, the action prepares the context and starts generation with the first available account model. There is no model-picker or context dashboard. Opening settings never generates questions. Reopening a prepared test reuses it.
+- The first time, the window asks permission to send bounded excerpts of recent project chat and code to the Meatcheck question service. **Allow and start test** saves that choice and starts the test. You can turn it off any time in Settings; turning it off cancels any test in progress.
+- Once allowed, the action prepares the context and starts generation. There is no model picker or context dashboard. Opening settings never generates questions. Reopening a prepared test reuses it.
+- A build made without a question service address shows that Get color back isn't set up in this build. Colors still work.
 - The test shows one question at a time, four choices, optional **See code**, and Back/Next controls. All three correct answers refill the pet to green. The refill lasts up to 15 minutes and ends sooner after a code change or three new eligible messages.
 - A failed test does not refill it. Review the explanations and retry after the short cooldown. Missing evidence, stale code, incomplete responses, or unavailable models do not produce a refill.
 
-The app uses its own [ChatGPT sign-in connection](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), not credentials extracted from Codex. Account/workspace eligibility and limits apply. Settings offers account management and disconnect.
+Questions come from a small Meatcheck-run service ([`proxy/`](proxy/README.md)) that holds the Claude API key, so users don't sign in or bring their own AI account. The service fixes the prompt, output schema, and model (Claude Opus 5.5), caps request sizes, and rate-limits by IP address. It does not log request content.
 
-Requests include up to eight recent user-message excerpts from any checked agent (900 characters each) and five relevant changed-code excerpts (2,400 characters each), scoped to this project. Common credential formats are redacted. No full project paths or unrelated chats are sent. Generating questions is the only action that sends this context to OpenAI; local color tracking needs no account.
+Requests include the project name, up to eight recent user-message excerpts from any checked agent (900 characters each), and five relevant changed-code excerpts (2,400 characters each), scoped to this project. Common credential formats are redacted. No full project paths or unrelated chats are sent. Generating questions is the only action that sends this context off the Mac; Anthropic's API data-handling rules apply to it.
 
-Three questions must each provide four distinct options, a valid answer, an explanation, and a source excerpt actually present in the supplied code. The app rejects malformed or incomplete results. Questions can still be semantically wrong; source validation is not proof of correctness. No code or model tools are executed.
+Three questions must each provide four distinct options, a valid answer, an explanation, and a source excerpt actually present in the supplied code. The service and the app both check this and reject malformed or incomplete results. Questions can still be semantically wrong; source validation is not proof of correctness. No code or model tools are executed.
 
 ## The color
 
@@ -68,13 +69,23 @@ No screen recording, clipboard monitoring, keystroke tracking, telemetry, or Git
 
 Local JSON history at `~/Library/Application Support/Meatcheck/history.json` retains existing usage counters, review/reflection records, project settings, exclusion hashes, and quiz scores/context hashes. Stats are no longer exposed in the interface. Questions, source snippets, and selected answers are not added to history. Corrupt history is preserved and writes are blocked rather than silently replacing it.
 
-Unsigned and ad-hoc local builds keep ChatGPT credentials only in process memory. They never construct a Keychain store or read, write, update, or delete Keychain entries. Connect once per app launch; public account registrations, tracking history, and scores remain saved. Existing Keychain entries from earlier builds are left untouched and old sessions can be revoked in ChatGPT Settings. Builds signed with a stable team identity use app-specific Keychain entries, with noninteractive queries and fresh items for new grants. Public connection metadata is stored with owner-only permissions under `~/Library/Application Support/Meatcheck/ChatGPT/accounts.json`. Sign-in checks PKCE, state, nonce, signed identity, and account binding. Disconnect removes local credentials and attempts remote revocation; an unconfirmed revocation prompts the user to remove access in ChatGPT Settings.
+The app stores no AI credentials. It rechecks code/conversation context before and after generation and before scoring.
 
-AI questions call OpenAI's Responses API with `store:false`, streaming enabled, and no tools. OpenAI account data-handling rules still apply. The app rechecks code/conversation context before and after generation and before scoring.
+### Pointing a build at the question service
+
+`./scripts/build-app.sh` writes the service address into the app from two environment variables. Without them the build works but Get color back shows that it isn't set up.
+
+```sh
+MEATCHECK_QUIZ_URL=https://meatcheck-quiz.<account>.workers.dev/v1/quiz \
+MEATCHECK_QUIZ_TOKEN=<app token> \
+./scripts/build-app.sh
+```
+
+The same variables, set when launching the executable, override the bundled values (useful with a local `npm run dev` service at `http://127.0.0.1:8787/v1/quiz`). Only HTTPS addresses, or plain HTTP on localhost, are accepted. See [proxy/README.md](proxy/README.md) for deploying the service.
 
 ## Verify
 
-One command runs the unit tests and isolated project, quiz, preview, and sign-in checks.
+One command runs the unit tests, the isolated project, quiz, and preview checks, and the question service's typecheck and tests (needs Node.js).
 
 ```sh
 ./scripts/check.sh
@@ -84,7 +95,7 @@ One command runs the unit tests and isolated project, quiz, preview, and sign-in
 
 1. Pick a named project with recent Codex chats and uncommitted code changes. Settings shows whether Codex is connected.
 2. Click **Refresh color**. Check that the pet shows the chosen project's name and participation color. A project with too little chat evidence stays gray.
-3. When the pet is orange or red, click **Get color back** and connect ChatGPT if prompted. Answer all three questions correctly to see green.
+3. When the pet is orange or red, click **Get color back** and allow sharing if asked (the build needs a question service address). Answer all three questions correctly to see green.
 
 Individual checks:
 
@@ -94,12 +105,11 @@ swift test
 ./scripts/verify-quiz.sh
 ./scripts/verify-ai-quiz.sh
 ./scripts/verify-projects.sh
-./scripts/verify-keychain.sh
-./scripts/verify-session-connection.sh
+(cd proxy && npm ci && npm run typecheck && npm test)
 ./scripts/build-app.sh
 codesign --verify --deep --strict dist/Meatcheck.app
 ```
 
-The project check uses injected synthetic Codex homes and covers auto-connect to the conventional sessions folder, preserving a saved source, distinct multi-folder labels, unavailable projects, the actionable missing-Codex state, and instant recolor after **Connect Codex**. Core tests cover `CODEX_HOME`/sessions resolution, local parsing, project/role boundaries, conservative scoring, persistence, recovery expiry, source grounding, and mocked OAuth/stream handling. The isolated AI flow covers connection gating, direct test generation, duplicate-request prevention, cancellation, Python code, scoring, and metadata-only persistence. Tests use synthetic context and fake credentials, not real plan usage. The signed native app-bundle check verifies that local builds select a memory-only store and reject stale ready metadata without loading credentials or requesting a model. The separate native Keychain check creates only randomly scoped synthetic items, verifies cross-build denial without UI and a fresh protected save/read, and removes its test items. Set `MEATCHECK_SIGNING_IDENTITY` to a valid stable signing identity for packaged builds; without one the app remains locally ad-hoc signed and uses a memory-only connection until it quits.
+The project check uses injected synthetic Codex homes and covers auto-connect to the conventional sessions folder, preserving a saved source, distinct multi-folder labels, unavailable projects, the actionable missing-Codex state, and instant recolor after **Connect Codex**. Core tests cover `CODEX_HOME`/sessions resolution, local parsing, project/role boundaries, conservative scoring, persistence, recovery expiry, source grounding, and the question service client (request shape, status handling, address rules) against a stubbed network. A shared fixture, written by the Swift tests at the largest allowed request size, is replayed by the service's tests so the app and service limits can't drift apart. The isolated AI flow covers the sharing consent gate, revoking consent, direct test generation, duplicate-request prevention, cancellation, a busy service, an unconfigured build, Python code, scoring, and metadata-only persistence. Tests use synthetic context and a fake question service; none call Claude. Set `MEATCHECK_SIGNING_IDENTITY` to a valid stable signing identity for packaged builds; without one the app is locally ad-hoc signed.
 
 `scripts/RenderViews.swift` renders fixture previews. `outputs` also contains earlier design concepts. For isolated manual testing, launch the executable with `--data-directory "$PWD/.build/ui-qa"`.
