@@ -15,14 +15,14 @@ struct ChatEvidenceView: View {
                     Spacer()
                     Button { Task { await store.refreshConversation(force: true) } } label: {
                         Label(store.analyzingConversation ? "Reading…" : "Refresh", systemImage: "arrow.clockwise")
-                    }.disabled(!store.conversationEnabled || store.data.codexDirectory == nil || store.analyzingConversation)
+                    }.disabled(!store.conversationEnabled || !store.sourcesConnected || store.analyzingConversation)
                 }
                 Toggle("Analyze this project locally", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
                     .disabled(store.session == nil || !store.canWrite)
-                Text("Finds visible participation using English phrase rules. Questions and decisions are evidence of engagement, not proof you understand the code. Quiet work, non-English conversation, and work outside Codex may be missed. No screen access or uploads.")
+                Text("Finds visible participation using English phrase rules. Questions and decisions are evidence of engagement, not proof you understand the code. Quiet work, non-English conversation, and work outside the checked agents may be missed. No screen access or uploads.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if store.data.codexDirectory == nil {
-                    Button("Connect Codex", action: store.connectCodex)
+                if !store.sourcesConnected {
+                    Button("Connect agents", action: store.connectAgents)
                 }
                 if let error = store.conversationError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
                 if store.conversationEnabled, let report = store.conversation {
@@ -73,7 +73,7 @@ struct ChatEvidenceView: View {
                                     Text("\(signal.title) · \(signal.explanation)").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            Text("Local chat \(message.thread.prefix(8)) · text kept in memory only")
+                            Text("\(message.agent.title) chat \(message.thread.prefix(8)) · text kept in memory only")
                                 .font(.system(size: 10)).foregroundStyle(.tertiary)
                         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color(nsColor: .textBackgroundColor)).cornerRadius(10)
@@ -86,7 +86,7 @@ struct ChatEvidenceView: View {
                 }
                 if !store.data.excludedConversationMessages.isEmpty {
                     Button("Restore excluded messages (all projects)", action: store.restoreConversationMessages).buttonStyle(.link)
-                    Text("Only message hashes are saved for exclusions; the original text stays in Codex’s files.").font(.caption).foregroundStyle(.secondary)
+                    Text("Only message hashes are saved for exclusions; the original text stays in the agents’ files.").font(.caption).foregroundStyle(.secondary)
                 }
                 Text("GitHub is disconnected. Review marks and reflection notes remain separate, self-reported evidence.")
                     .font(.caption).foregroundStyle(.secondary)

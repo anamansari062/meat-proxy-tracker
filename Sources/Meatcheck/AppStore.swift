@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import MeatcheckCore
 
-enum DetailTab: String, CaseIterable { case setup = "Set up", projects = "Codex projects", evidence = "Chat evidence", review = "Review", checks = "Reflections", quiz = "Code check", history = "History", settings = "Settings" }
+enum DetailTab: String, CaseIterable { case setup = "Set up", projects = "Projects", evidence = "Chat evidence", review = "Review", checks = "Reflections", quiz = "Code check", history = "History", settings = "Settings" }
 
 @MainActor
 final class AppStore: ObservableObject {
@@ -53,10 +53,46 @@ final class AppStore: ObservableObject {
     var onShowDetails: ((DetailTab) -> Void)?
     private let projectStateFile: URL?
     private let injectedCodexHome: URL?
+    /// Home folder for Claude Code and Gemini CLI histories. Fixtures inject an isolated one.
+    private let agentHome: URL
+    private let agentEnvironment: [String: String]
     /// Conventional Codex home (respects CODEX_HOME). Fixtures inject an isolated one.
     let codexHome: URL
     var codexConnected: Bool { data.codexDirectory != nil && codexSetupIssue == nil }
     var codexSourceLabel: String { ((data.codexDirectory ?? codexHome.appendingPathComponent("sessions").path) as NSString).abbreviatingWithTildeInPath }
+    var selectedAgents: Set<AgentKind> { data.selectedAgents }
+    var agentNames: String { AgentKind.names(selectedAgents) }
+    var claudeProjectsDirectory: URL { AgentHome.claudeProjects(home: agentHome, environment: agentEnvironment) }
+    var geminiDirectory: URL { AgentHome.geminiTmp(home: agentHome) }
+    /// Whether this agent's local chat folder is available (Codex: connected without a setup issue).
+    func agentFound(_ agent: AgentKind) -> Bool {
+        switch agent {
+        case .codex: return codexConnected
+        case .claude: return AgentHome.isDirectory(claudeProjectsDirectory)
+        case .gemini: return AgentHome.isDirectory(geminiDirectory)
+        }
+    }
+    func agentDetail(_ agent: AgentKind) -> String {
+        func label(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
+        switch agent {
+        case .codex: return codexSetupIssue ?? (codexConnected ? "Reads local chats in \(codexSourceLabel)." : "Connect to read local Codex chats.")
+        case .claude: return agentFound(.claude) ? "Reads local chats in \(label(claudeProjectsDirectory))." : "No Claude Code chats in \(label(claudeProjectsDirectory)) yet."
+        case .gemini: return agentFound(.gemini) ? "Reads local chats in \(label(geminiDirectory))." : "No Gemini CLI chats in \(label(geminiDirectory)) yet."
+        }
+    }
+    /// Selected agents whose chat folders are available. Messages from all of them are merged by time.
+    var conversationSources: [ConversationSource] {
+        selectedAgents.sorted().compactMap { agent in
+            guard agentFound(agent) else { return nil }
+            switch agent {
+            case .codex: return data.codexDirectory.map { ConversationSource(agent: .codex, directory: URL(fileURLWithPath: $0)) }
+            case .claude: return ConversationSource(agent: .claude, directory: claudeProjectsDirectory)
+            case .gemini: return ConversationSource(agent: .gemini, directory: geminiDirectory)
+            }
+        }
+    }
+    var sourcesConnected: Bool { !conversationSources.isEmpty }
+    private var codexOnly: Bool { selectedAgents == [.codex] }
     var onPinChanged: ((Bool) -> Void)?
     var onSummaryChanged: (() -> Void)?
     var juiceLevel: Double? {
@@ -71,7 +107,7 @@ final class AppStore: ObservableObject {
     }
     var juiceTitle: String {
         if session == nil { return "Pick a project" }
-        if !codexConnected { return "Codex not connected" }
+        if !sourcesConnected { return codexOnly ? "Codex not connected" : "No agent chats found" }
         if paused { return "Paused" }
         if !conversationEnabled { return "Chat coloring is off" }
         guard let level = juiceLevel else { return "Waiting for evidence" }
@@ -81,11 +117,14 @@ final class AppStore: ObservableObject {
     var petMessage: String {
         if demoJuice != nil { return "Previewing colors. Your real tracking is unchanged." }
         if storageError != nil { return "Tracking needs attention. Open Settings." }
-        if session == nil { return "Choose a Codex project to wake your pet." }
-        if !codexConnected { return codexSetupIssue ?? "Connect Codex to color your pet from this project's chats." }
+        if session == nil { return "Choose a project to wake your pet." }
+        if !sourcesConnected {
+            if codexOnly { return codexSetupIssue ?? "Connect Codex to color your pet from this project's chats." }
+            return "No local \(agentNames) chats found yet. Chat in this project, then refresh."
+        }
         if paused { return "Tracking is paused. Resume to update your color." }
         if !conversationEnabled { return "Chat coloring is off for this project. Turn it on in Settings." }
-        if conversationError != nil { return "Couldn't read Codex chats. Connect Codex again in Settings." }
+        if conversationError != nil { return "Couldn't read \(agentNames) chats. Reconnect in Settings." }
         if activeRecovery != nil { return "You passed. Your color is back for a little while." }
         guard let level = juiceLevel else { return "Waiting for enough conversation to find your color." }
         if level >= 0.75 { return "You're thinking it through. Keep going." }
@@ -112,9 +151,11 @@ final class AppStore: ObservableObject {
     private var sleepObserver: NSObjectProtocol?
     private var historyReadable = true
 
-    init(quizPlan: (any QuizPlanProvider)? = nil, projectStateFile: URL? = nil, codexHome: URL? = nil) {
+    init(quizPlan: (any QuizPlanProvider)? = nil, projectStateFile: URL? = nil, codexHome: URL? = nil, agentHome: URL? = nil) {
         self.projectStateFile = projectStateFile
         injectedCodexHome = codexHome
+        self.agentHome = agentHome ?? FileManager.default.homeDirectoryForCurrentUser
+        agentEnvironment = agentHome == nil ? ProcessInfo.processInfo.environment : [:]
         self.codexHome = codexHome ?? CodexHome.directory()
         let arguments = ProcessInfo.processInfo.arguments
         let directory: URL
@@ -363,7 +404,7 @@ final class AppStore: ObservableObject {
         Task { await refreshConversation(force: true) }
     }
     func refreshConversation(force: Bool = false) async {
-        guard session != nil, conversationEnabled, codexConnected else { return }
+        guard session != nil, conversationEnabled, sourcesConnected else { return }
         if let pending = conversationRefreshTask {
             if force {
                 // The running read could belong to a previous project or connection.
@@ -388,23 +429,24 @@ final class AppStore: ObservableObject {
         await task.value
     }
     private func readConversation() async {
-        guard let session, conversationEnabled, codexConnected, let source = data.codexDirectory else { return }
+        let sources = conversationSources
+        guard let session, conversationEnabled, !sources.isEmpty else { return }
         let expected = generation
         do {
-            let report = try await conversationReader.poll(directory: URL(fileURLWithPath: source), projectPath: session.projectPath,
+            let report = try await conversationReader.poll(sources: sources, projectPath: session.projectPath,
                                                             excluding: data.excludedConversationMessages)
             guard generation == expected, conversationEnabled else { return }
             conversation = report; conversationError = nil; lastConversationRefresh = Date(); onSummaryChanged?()
         } catch {
             guard generation == expected else { return }
-            conversation = nil; conversationError = "Couldn't read Codex chats in \(codexSourceLabel). Use Connect Codex in Settings to retry. \(error.localizedDescription)"
+            conversation = nil; conversationError = "\(error.localizedDescription) Use Reconnect in Settings to retry."
             lastConversationRefresh = Date(); onSummaryChanged?()
         }
     }
-    /// Small explicit action from the pet: re-read code and chats now, or reconnect Codex if needed.
+    /// Small explicit action from the pet: re-read code and chats now, or reconnect agents if needed.
     func refreshColor() async {
         guard session != nil, demoJuice == nil else { return }
-        if !codexConnected || conversationError != nil { connectCodex(); return }
+        if !sourcesConnected || conversationError != nil { connectAgents(); return }
         await refresh(forceGit: true); await refreshConversation(force: true)
     }
     var dataDirectory: URL { history.file.deletingLastPathComponent() }
@@ -441,17 +483,42 @@ final class AppStore: ObservableObject {
     func refreshCodexProjects() async {
         guard !loadingProjects else { return }
         loadingProjects = true; projectListError = nil; defer { loadingProjects = false }
-        let file = projectCatalogFile
-        do {
-            let loaded = try await Task.detached(priority: .userInitiated) { () throws -> [CodexProject]? in
-                guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-                return try CodexProjectCatalog.load(from: file)
-            }.value
-            codexProjects = loaded ?? []
-            if loaded == nil { projectListError = "No Codex projects found yet. Open Codex, add a project, then refresh." }
-        } catch {
-            codexProjects = []
-            projectListError = "Couldn't read the Codex project list. Open Codex, then refresh. " + error.localizedDescription
+        let file = projectCatalogFile, agents = selectedAgents, names = agentNames
+        let claudeState = AgentHome.claudeState(home: agentHome, environment: agentEnvironment), gemini = geminiDirectory, home = agentHome
+        let (merged, issue) = await Task.detached(priority: .userInitiated) { () -> ([CodexProject], String?) in
+            var lists: [[CodexProject]] = [], issues: [String] = []
+            if agents.contains(.codex) {
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    if agents == [.codex] { issues.append("No Codex projects found yet. Open Codex, add a project, then refresh.") }
+                } else {
+                    do { lists.append(try CodexProjectCatalog.load(from: file)) }
+                    catch { issues.append("Couldn't read the Codex project list. Open Codex, then refresh. " + error.localizedDescription) }
+                }
+            }
+            if agents.contains(.claude) {
+                do { lists.append(try AgentProjectCatalog.claude(stateFile: claudeState, home: home)) }
+                catch { issues.append("Couldn't read Claude Code's project list. " + error.localizedDescription) }
+            }
+            if agents.contains(.gemini) { lists.append(AgentProjectCatalog.gemini(tmp: gemini, home: home)) }
+            return (AgentProjectCatalog.merge(lists), issues.first)
+        }.value
+        codexProjects = merged
+        projectListError = issue ?? (merged.isEmpty ? "No projects found yet. Chat in a project with \(names), then refresh." : nil)
+    }
+    /// Turns an agent's chats on or off as a color source. At least one agent stays selected.
+    func setAgent(_ agent: AgentKind, enabled: Bool) {
+        guard canWrite else { return }
+        var next = data.selectedAgents
+        if enabled { next.insert(agent) } else { next.remove(agent) }
+        guard !next.isEmpty, next != data.selectedAgents else { return }
+        data.selectedAgents = next
+        clearQuiz(); conversation = nil; conversationError = nil; lastConversationRefresh = .distantPast; generation += 1
+        if agent == .codex { if enabled { adoptCodexSessions() } else { codexSetupIssue = nil } }
+        persist(); onSummaryChanged?()
+        Task {
+            await conversationReader.reset()
+            await refreshCodexProjects()
+            await refreshConversation(force: true)
         }
     }
     func selectCodexProject(_ project: CodexProject) async {
@@ -461,7 +528,7 @@ final class AppStore: ObservableObject {
         choosingProject = true; defer { choosingProject = false }
         let path = ProjectScope.canonical(project.path)
         // Picking a project is the one-step setup: connect the standard Codex chats folder if needed.
-        let sourceChanged = adoptCodexSessions()
+        let sourceChanged = selectedAgents.contains(.codex) ? adoptCodexSessions() : false
         // Selecting the same root resumes its existing session without erasing evidence.
         if session?.projectPath == path {
             updateSession { $0.projectLabel = project.label }
@@ -500,11 +567,13 @@ final class AppStore: ObservableObject {
             return true
         }
     }
-    /// Connects (or retries) Codex and immediately recolors the selected project.
-    func connectCodex() {
+    func connectCodex() { connectAgents() }
+    /// Connects (or retries) the selected agents and immediately recolors the selected project.
+    func connectAgents() {
         guard canWrite else { codexSetupIssue = "Meatcheck can't save settings right now. See Settings."; return }
-        let changed = adoptCodexSessions()
-        guard codexConnected, codexSetupIssue == nil else { onSummaryChanged?(); return }
+        let changed = selectedAgents.contains(.codex) ? adoptCodexSessions() : false
+        guard sourcesConnected else { onSummaryChanged?(); return }
+        let retry = conversationError != nil
         conversationError = nil
         usageStatus = paused ? "Paused · resume to capture" : "Waiting for new usage"
         onSummaryChanged?()
@@ -512,7 +581,8 @@ final class AppStore: ObservableObject {
         guard let session else { return }
         let expected = generation
         Task {
-            if changed { await conversationReader.reset(); await monitor.reset(projectPath: session.projectPath) }
+            if changed || retry { await conversationReader.reset() }
+            if changed { await monitor.reset(projectPath: session.projectPath) }
             guard expected == generation else { return }
             await refresh(); await refreshConversation(force: true)
         }
@@ -571,7 +641,7 @@ final class AppStore: ObservableObject {
                 gitError = error.localizedDescription; snapshot = nil; onSummaryChanged?()
             }
         }
-        guard !paused, let source = data.codexDirectory, expectedGeneration == generation else { return }
+        guard !paused, selectedAgents.contains(.codex), let source = data.codexDirectory, expectedGeneration == generation else { return }
         do {
             let increment = try await monitor.poll(directory: URL(fileURLWithPath: source))
             guard expectedGeneration == generation else { return }

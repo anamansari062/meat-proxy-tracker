@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             add(store.paused ? "Resume capture" : "Pause capture", #selector(toggleCapture))
         }
         menu.addItem(.separator())
-        add("Codex projects…", #selector(chooseProject))
+        add("Projects…", #selector(chooseProject))
         add("Setup guide…", #selector(showSetup))
         add("Settings…", #selector(showSettings))
         let pin = NSMenuItem(title: "Keep on top", action: #selector(togglePin), keyEquivalent: "")
@@ -213,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         switch tab {
         case .settings: details?.title = "Meatcheck — Settings"
-        case .projects: details?.title = "Choose Codex project"
+        case .projects: details?.title = "Choose project"
         case .setup: details?.title = "Welcome to Meatcheck"
         default: details?.title = "Get color back"
         }

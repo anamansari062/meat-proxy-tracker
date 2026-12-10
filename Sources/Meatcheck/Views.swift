@@ -238,13 +238,9 @@ struct SetupRows: View {
     var includeChatGPT = true
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            row(done: store.codexConnected && store.codexSetupIssue == nil, title: "Codex",
-                detail: store.codexSetupIssue ?? (store.codexConnected ? "Local chat history connected." : "Uses local Codex chats to color the pet.")) {
-                Button(store.codexConnected && store.codexSetupIssue == nil ? "Reconnect" : "Connect Codex", action: store.connectCodex)
-                    .disabled(!store.canWrite)
-            }
+            AgentPicker(store: store)
             row(done: store.session != nil, title: "Project",
-                detail: store.session?.projectName ?? "Pick one of your saved Codex projects.") {
+                detail: store.session?.projectName ?? "Pick a project you've used with \(store.agentNames).") {
                 Button(store.session == nil ? "Choose…" : "Change…", action: store.chooseProject).disabled(!store.canWrite)
             }
             if includeChatGPT {
@@ -278,6 +274,51 @@ struct SetupRows: View {
     }
 }
 
+/// Which coding agents' local chats color the pet. Messages from every selected agent are merged.
+struct AgentPicker: View {
+    @ObservedObject var store: AppStore
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Agents").font(.headline)
+                Spacer()
+                Button(store.sourcesConnected ? "Reconnect" : "Connect", action: store.connectAgents).disabled(!store.canWrite)
+            }
+            ForEach(AgentKind.allCases) { agent in
+                let selected = store.selectedAgents.contains(agent)
+                HStack(alignment: .top, spacing: 10) {
+                    Toggle(isOn: Binding(get: { selected }, set: { store.setAgent(agent, enabled: $0) })) { EmptyView() }
+                        .toggleStyle(.checkbox).labelsHidden()
+                        .disabled(!store.canWrite || (selected && store.selectedAgents.count == 1))
+                        .accessibilityLabel("Use \(agent.title) chats")
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(agent.title).font(.callout.weight(.medium))
+                            if selected {
+                                Circle().fill(store.agentFound(agent) ? Color.green : Color.orange).frame(width: 7, height: 7)
+                                    .accessibilityLabel(store.agentFound(agent) ? "found" : "not found")
+                            }
+                        }
+                        Text(store.agentDetail(agent)).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                }
+            }
+            Text("Your messages from every checked agent are combined, newest first. Agents' files are only read, never changed.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct AgentBadge: View {
+    let agent: AgentKind
+    var body: some View {
+        Text(agent.title).font(.system(size: 10, weight: .medium))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color.primary.opacity(0.07), in: Capsule())
+    }
+}
+
 /// Welcome/setup, reachable from the pet and from Settings.
 struct SetupView: View {
     @ObservedObject var store: AppStore
@@ -285,7 +326,7 @@ struct SetupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Welcome to Meatcheck").font(.title3.weight(.semibold))
-                Text("Your pet shows how involved you are in one Codex project: green when you're reasoning, orange, then red when you're mostly handing off. Chats are read on this Mac only.")
+                Text("Your pet shows how involved you are in one project across Codex, Claude Code, and Gemini CLI: green when you're reasoning, orange, then red when you're mostly handing off. Chats are read on this Mac only.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 SetupRows(store: store)
                 if let error = store.connectionError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
@@ -313,14 +354,14 @@ struct SettingsView: View {
                 }
                 if let error = store.storageError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
                 SetupRows(store: store, includeChatGPT: false)
-                Toggle("Color from this project's Codex chats", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
+                Toggle("Color from this project's agent chats", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
                     .disabled(store.session == nil || !store.canWrite)
                 if let error = store.conversationError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
                 if store.codexConnected { Button("Disconnect Codex", action: store.disconnectCodex).buttonStyle(.link) }
                 Divider()
                 PlanConnectionView(store: store)
                 Toggle("Keep pet on top", isOn: Binding(get: { store.data.alwaysOnTop }, set: store.setPin))
-                Text("Colors come from this project's Codex chats, read on this Mac. No screen or clipboard access. Chat and code excerpts go to OpenAI only when you choose Get color back.")
+                Text("Colors come from this project's chats with the checked agents, read on this Mac. No screen or clipboard access. Chat and code excerpts go to OpenAI only when you choose Get color back.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(2)
         }
@@ -337,7 +378,7 @@ struct CodexProjectPickerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Choose Codex project").font(.title3.weight(.semibold))
+                Text("Choose project").font(.title3.weight(.semibold))
                 Spacer()
                 Button { Task { await store.refreshCodexProjects() } } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh projects").disabled(store.loadingProjects || store.choosingProject)
@@ -363,6 +404,9 @@ struct CodexProjectPickerView: View {
                                         Text("Tracks this workspace only.").font(.caption).foregroundStyle(.secondary)
                                     }
                                     if !project.available { Text("Unavailable on this Mac").font(.caption).foregroundStyle(.secondary) }
+                                    if store.selectedAgents.count > 1 {
+                                        HStack(spacing: 4) { ForEach(project.agents.sorted()) { AgentBadge(agent: $0) } }
+                                    }
                                 }
                                 Spacer(minLength: 4)
                                 if store.session?.projectPath == project.path { Image(systemName: "checkmark").foregroundStyle(.green) }
@@ -372,12 +416,12 @@ struct CodexProjectPickerView: View {
                             .accessibilityLabel("Track \(project.label)\(project.available ? "" : ", not on this Mac")")
                     }
                     if matches.isEmpty && !store.loadingProjects && store.projectListError == nil {
-                        Text(search.isEmpty ? "No Codex projects yet. Add a project in Codex, then refresh." : "No matching projects.")
+                        Text(search.isEmpty ? "No projects yet. Chat in a project with \(store.agentNames), then refresh." : "No matching projects.")
                             .font(.callout).foregroundStyle(.secondary).padding(.vertical, 20)
                     }
                 }
             }
-            Text("Projects come from Codex. Choosing one connects Codex's local chats and colors your pet from that project only. Code questions need a Git repository.")
+            Text("Projects come from the checked agents' saved lists. Choosing one colors your pet from that folder's chats only. Code questions need a Git repository.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.task { await store.refreshCodexProjects() }
     }
