@@ -34,8 +34,9 @@ public struct ConversationMessage: Identifiable, Equatable {
     public let contextualApproval: Bool
     public let substantive: Bool
     public let delegated: Bool
-    public init(id: String, date: Date, thread: String, text: String, followsAssistant: Bool = false) {
-        self.id = id; self.date = date; self.thread = thread; self.text = text
+    public let agent: AgentKind
+    public init(id: String, date: Date, thread: String, text: String, followsAssistant: Bool = false, agent: AgentKind = .codex) {
+        self.id = id; self.date = date; self.thread = thread; self.text = text; self.agent = agent
         signals = ConversationRules.signals(in: text)
         contextualApproval = followsAssistant && ConversationRules.isBriefApproval(text)
         substantive = ConversationRules.isSubstantive(text, signals: signals)
@@ -62,14 +63,18 @@ public enum ConversationRules {
                 result.replaceSubrange(wholeRange, with: replies?.compactMap { $0["answer"] as? String }.joined(separator: "\n") ?? "")
             }
         }
-        for tag in ["environment_context", "in-app-browser-context", "external_codex_apps_open_page", "user_instructions", "turn_aborted"] {
+        // Codex and Claude Code wrap injected context, command output, and pastes in tags; none of it is the user's own prose.
+        for tag in ["environment_context", "in-app-browser-context", "external_codex_apps_open_page", "user_instructions", "turn_aborted",
+                    "system-reminder", "task-notification", "pasted_content", "command-name", "command-message", "command-args",
+                    "local-command-stdout", "local-command-stderr", "local-command-caveat", "bash-input", "bash-stdout", "bash-stderr",
+                    "user-prompt-submit-hook"] {
             result = result.replacingOccurrences(of: "(?s)<" + tag + "\\b[^>]*>.*?</" + tag + ">", with: "", options: .regularExpression)
         }
         var fenced = false
         result = result.components(separatedBy: .newlines).compactMap { line -> String? in
             let value = line.trimmingCharacters(in: .whitespaces)
             if value.hasPrefix("```") || value.hasPrefix("~~~") { fenced.toggle(); return nil }
-            if fenced || value.hasPrefix(">") || value == "## My request:" { return nil }
+            if fenced || value.hasPrefix(">") || value == "## My request:" || value.hasPrefix("[Request interrupted by user") { return nil }
             return line
         }.joined(separator: "\n")
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -164,9 +169,12 @@ public enum ProjectScope {
     }
 }
 
-/// Incremental local-file adapter. Only scoped user prose is retained, in memory, for seven days.
+
+/// Incremental local-file adapter for Codex, Claude Code, and Gemini CLI histories.
+/// Only scoped user prose is retained, in memory, for seven days. Agent files are never modified.
 public actor ConversationHistoryReader {
     private struct Cursor {
+        var agent: AgentKind = .codex
         var offset: UInt64 = 0
         var partial = Data()
         var discardLine = false
@@ -186,47 +194,33 @@ public actor ConversationHistoryReader {
     public init() {}
     public func reset() { cursors = [:]; project = "" }
 
+    /// Codex-only convenience.
     public func poll(directory: URL, projectPath: String, excluding: Set<String> = [], at now: Date = Date()) throws -> ConversationReport {
+        try poll(sources: [ConversationSource(agent: .codex, directory: directory)], projectPath: projectPath, excluding: excluding, at: now)
+    }
+
+    /// Reads every selected source and merges their user messages in time order.
+    public func poll(sources: [ConversationSource], projectPath: String, excluding: Set<String> = [], at now: Date = Date()) throws -> ConversationReport {
         let canonical = ProjectScope.canonical(projectPath)
         if canonical != project { cursors = [:]; project = canonical }
         let cutoff = now.addingTimeInterval(-7 * 86400)
-        guard FileManager.default.isReadableFile(atPath: directory.path) else { throw CocoaError(.fileReadNoPermission) }
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
-        var enumerationError: Error?
-        guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles], errorHandler: { _, error in enumerationError = error; return false }) else { throw CocoaError(.fileReadUnknown) }
-        var visited = Set<String>(), budget = 64 * 1024 * 1024, complete = true
-        for case let file as URL in files where file.pathExtension == "jsonl" {
-            let values = try file.resourceValues(forKeys: Set(keys))
-            guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  (values.contentModificationDate ?? .distantPast) >= cutoff else { continue }
-            visited.insert(file.path)
-            var cursor = cursors[file.path] ?? Cursor()
-            let size = UInt64(values.fileSize ?? 0)
-            let modified = values.contentModificationDate ?? .distantPast
-            // Shrunk or rewritten files must not retain obsolete evidence.
-            if size < cursor.offset || (size == cursor.offset && modified != cursor.modified) { cursor = Cursor() }
-            defer { cursors[file.path] = cursor }
-            if cursor.excluded { continue }
-            let handle = try FileHandle(forReadingFrom: file); defer { try? handle.close() }
-            try handle.seek(toOffset: cursor.offset)
-            var fileBudget = 16 * 1024 * 1024
-            reading: while cursor.offset < size, fileBudget > 0, budget > 0 {
-                guard let chunk = try handle.read(upToCount: min(65536, min(fileBudget, budget))), !chunk.isEmpty else { break }
-                cursor.offset += UInt64(chunk.count); budget -= chunk.count; fileBudget -= chunk.count
-                cursor.partial.append(chunk)
-                while let newline = cursor.partial.firstIndex(of: 10) {
-                    let line = Data(cursor.partial[..<newline]); cursor.partial.removeSubrange(...newline)
-                    if cursor.discardLine { cursor.discardLine = false; continue }
-                    consume(line, cursor: &cursor, cutoff: cutoff, now: now)
-                    if cursor.excluded { cursor.partial.removeAll(); break reading }
+        var visited = Set<String>(), complete = true
+        for source in Set(sources).sorted(by: { $0.agent == $1.agent ? $0.directory.path < $1.directory.path : $0.agent < $1.agent }) {
+            do {
+                switch source.agent {
+                case .codex:
+                    let files = try Self.codexFiles(source.directory)
+                    if try !scanLines(files, agent: .codex, budget: 64 << 20, fileBudget: 16 << 20, cutoff: cutoff, now: now, visited: &visited) { complete = false }
+                case .claude:
+                    // Claude transcripts also hold tool output and API records, so they are larger; non-message lines are skipped unparsed.
+                    let files = try AgentSessionFiles.claude(root: source.directory, projectPath: projectPath)
+                    if try !scanLines(files, agent: .claude, budget: 256 << 20, fileBudget: 128 << 20, cutoff: cutoff, now: now, visited: &visited) { complete = false }
+                case .gemini:
+                    let files = try AgentSessionFiles.gemini(root: source.directory, projectPath: projectPath)
+                    if try !scanGemini(files, cutoff: cutoff, now: now, visited: &visited) { complete = false }
                 }
-                if cursor.partial.count > 8 * 1024 * 1024 { cursor.partial.removeAll(); cursor.discardLine = true; cursor.problematic = true }
-            }
-            cursor.modified = modified
-            cursor.messages.removeAll { $0.date < cutoff }
-            if !cursor.excluded && (cursor.offset < size || !cursor.partial.isEmpty || cursor.discardLine || cursor.problematic || !cursor.metadata) { complete = false }
+            } catch { throw ConversationSourceError(agent: source.agent, underlying: error) }
         }
-        if let enumerationError { throw enumerationError }
         cursors = cursors.filter { visited.contains($0.key) }
         var unique: [String: ConversationMessage] = [:]
         for cursor in cursors.values where !cursor.excluded {
@@ -237,6 +231,115 @@ public actor ConversationHistoryReader {
         let recent = Array(all.filter { !excluding.contains($0.id) }.suffix(12))
         return ConversationReport(messages: recent, complete: complete, scannedAt: now, excludedCount: excludedCount,
                                   warning: complete ? nil : "History is still loading, incomplete, or contains an unsupported record. Color stays neutral until a complete scan is available.")
+    }
+
+    private static func codexFiles(_ directory: URL) throws -> [URL] {
+        guard FileManager.default.isReadableFile(atPath: directory.path) else { throw CocoaError(.fileReadNoPermission) }
+        var enumerationError: Error?
+        guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey],
+                                                         options: [.skipsHiddenFiles], errorHandler: { _, error in enumerationError = error; return false }) else { throw CocoaError(.fileReadUnknown) }
+        let result = files.compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" }
+        if let enumerationError { throw enumerationError }
+        return result
+    }
+
+    /// Appended JSONL transcripts (Codex, Claude Code), read incrementally from each file's last offset.
+    private func scanLines(_ files: [URL], agent: AgentKind, budget total: Int, fileBudget perFile: Int, cutoff: Date, now: Date, visited: inout Set<String>) throws -> Bool {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+        var budget = total, complete = true
+        for file in files {
+            let values = try file.resourceValues(forKeys: keys)
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  (values.contentModificationDate ?? .distantPast) >= cutoff else { continue }
+            visited.insert(file.path)
+            var cursor = cursors[file.path] ?? Cursor(agent: agent)
+            let size = UInt64(values.fileSize ?? 0)
+            let modified = values.contentModificationDate ?? .distantPast
+            // Shrunk or rewritten files must not retain obsolete evidence.
+            if size < cursor.offset || (size == cursor.offset && modified != cursor.modified) { cursor = Cursor(agent: agent) }
+            // Claude Code has no session header; every record carries its own cwd.
+            if agent == .claude { cursor.metadata = true }
+            defer { cursors[file.path] = cursor }
+            if cursor.excluded { continue }
+            let handle = try FileHandle(forReadingFrom: file); defer { try? handle.close() }
+            try handle.seek(toOffset: cursor.offset)
+            var fileBudget = perFile
+            reading: while cursor.offset < size, fileBudget > 0, budget > 0 {
+                guard let chunk = try handle.read(upToCount: min(1 << 20, min(fileBudget, budget))), !chunk.isEmpty else { break }
+                cursor.offset += UInt64(chunk.count); budget -= chunk.count; fileBudget -= chunk.count
+                cursor.partial.append(chunk)
+                var start = cursor.partial.startIndex
+                while let newline = cursor.partial[start...].firstIndex(of: 10) {
+                    let line = Data(cursor.partial[start..<newline]); start = cursor.partial.index(after: newline)
+                    if cursor.discardLine { cursor.discardLine = false; continue }
+                    if agent == .claude { consumeClaude(line, cursor: &cursor, cutoff: cutoff, now: now) }
+                    else { consume(line, cursor: &cursor, cutoff: cutoff, now: now) }
+                    if cursor.excluded { cursor.partial.removeAll(); break reading }
+                }
+                cursor.partial.removeSubrange(cursor.partial.startIndex..<start)
+                if cursor.partial.count > 8 * 1024 * 1024 {
+                    // An oversized Claude record is a tool result or pasted blob, never scoreable prose (capped at 12,000 characters).
+                    cursor.partial.removeAll(); cursor.discardLine = true
+                    if agent != .claude { cursor.problematic = true }
+                }
+            }
+            cursor.modified = modified
+            cursor.messages.removeAll { $0.date < cutoff }
+            if !cursor.excluded && (cursor.offset < size || !cursor.partial.isEmpty || cursor.discardLine || cursor.problematic || !cursor.metadata) { complete = false }
+        }
+        return complete
+    }
+
+    /// Gemini CLI rewrites each session file; a changed file is parsed again in full.
+    private func scanGemini(_ files: [URL], cutoff: Date, now: Date, visited: inout Set<String>) throws -> Bool {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+        var complete = true
+        for file in files {
+            let values = try file.resourceValues(forKeys: keys)
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  (values.contentModificationDate ?? .distantPast) >= cutoff else { continue }
+            visited.insert(file.path)
+            let size = UInt64(values.fileSize ?? 0), modified = values.contentModificationDate ?? .distantPast
+            if var cached = cursors[file.path], cached.offset == size, cached.modified == modified {
+                cached.messages.removeAll { $0.date < cutoff }; cursors[file.path] = cached
+                if cached.problematic { complete = false }
+                continue
+            }
+            var cursor = Cursor(agent: .gemini); cursor.metadata = true; cursor.inProject = true
+            cursor.offset = size; cursor.modified = modified
+            defer { cursors[file.path] = cursor; if cursor.problematic { complete = false } }
+            guard size <= 64 << 20 else { cursor.problematic = true; continue }
+            let data = try Data(contentsOf: file)
+            var records: [[String: Any]] = []
+            if file.pathExtension == "jsonl" {
+                for line in data.split(separator: 10) where !line.isEmpty {
+                    if let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] { records.append(record) }
+                    else { cursor.problematic = true }
+                }
+            } else if let session = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                records = [session] + ((session["messages"] as? [[String: Any]]) ?? [])
+            } else { cursor.problematic = true }
+            for record in records {
+                if record["kind"] as? String == "subagent" { cursor.excluded = true; cursor.messages = []; break }
+                if cursor.thread.isEmpty, let id = record["sessionId"] as? String { cursor.thread = id }
+                switch record["type"] as? String {
+                case "gemini":
+                    if !Self.geminiText(record["content"]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cursor.assistantSpoke = true }
+                case "user":
+                    append(Self.geminiText(record["content"]), date: Self.date(record["timestamp"] as? String), turn: record["id"] as? String ?? "",
+                           agent: .gemini, cursor: &cursor, cutoff: cutoff, now: now)
+                default: continue
+                }
+            }
+            cursor.messages.removeAll { $0.date < cutoff }
+        }
+        return complete
+    }
+    private static func geminiText(_ content: Any?) -> String {
+        if let text = content as? String { return text }
+        if let part = content as? [String: Any] { return part["text"] as? String ?? "" }
+        if let parts = content as? [Any] { return parts.map(geminiText).filter { !$0.isEmpty }.joined(separator: "\n") }
+        return ""
     }
 
     private func consume(_ line: Data, cursor: inout Cursor, cutoff: Date, now: Date) {
@@ -279,18 +382,66 @@ public actor ConversationHistoryReader {
             if payload["type"] as? String == "agent_message" { isAssistant = true }
         }
         if isAssistant { cursor.assistantSpoke = true; return }
-        guard let raw = text, let date = Self.date(record["timestamp"] as? String), date >= cutoff, date <= now.addingTimeInterval(300) else { return }
+        guard let raw = text else { return }
+        append(raw, date: Self.date(record["timestamp"] as? String), turn: cursor.turn, agent: .codex, cursor: &cursor, cutoff: cutoff, now: now)
+    }
+
+    /// Claude Code: only prompts a person typed count. Tool results, hook/system injections,
+    /// task notifications, peer or synthetic turns, and subagent (sidechain) records are skipped.
+    private func consumeClaude(_ line: Data, cursor: inout Cursor, cutoff: Date, now: Date) {
+        let isUser = ByteSearch.contains(line, #""type":"user""#)
+        guard isUser || (ByteSearch.contains(line, #""type":"assistant""#) && ByteSearch.contains(line, #""type":"text""#)) else { return }
+        if isUser && ByteSearch.contains(line, #""type":"tool_result""#) { return }
+        guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { cursor.problematic = true; return }
+        guard let kind = record["type"] as? String, kind == "user" || kind == "assistant", record["isSidechain"] as? Bool != true else { return }
+        if let cwd = record["cwd"] as? String {
+            let next = ProjectScope.contains(cwd, project: project)
+            if next != cursor.inProject { cursor.assistantSpoke = false }
+            cursor.inProject = next
+        }
+        if let session = record["sessionId"] as? String { cursor.thread = session }
+        guard cursor.inProject, let message = record["message"] as? [String: Any] else { return }
+        if kind == "assistant" {
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            if blocks.contains(where: { $0["type"] as? String == "text" && !(($0["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                cursor.assistantSpoke = true
+            }
+            return
+        }
+        guard record["isMeta"] as? Bool != true else { return }
+        // Desktop/CLI typing is "human"; host apps embedding Claude Code (e.g. T3 Code) record typed prompts as "sdk".
+        // Scripted SDK runs (entrypoint "sdk-cli", "sdk-ts", "sdk-py") are not a person at the keyboard.
+        if let origin = record["turnOrigin"] as? String {
+            let entrypoint = record["entrypoint"] as? String ?? ""
+            guard origin == "human" || (origin == "sdk" && !entrypoint.isEmpty && !entrypoint.hasPrefix("sdk")) else { return }
+        }
+        else if record["promptSource"] as? String == "system" { return }
+        var text: String?
+        if let value = message["content"] as? String { text = value }
+        else if let blocks = message["content"] as? [[String: Any]] {
+            guard !blocks.contains(where: { $0["type"] as? String == "tool_result" }) else { return }
+            text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        guard let raw = text else { return }
+        append(raw, date: Self.date(record["timestamp"] as? String), turn: record["promptId"] as? String ?? record["uuid"] as? String ?? "",
+               agent: .claude, cursor: &cursor, cutoff: cutoff, now: now)
+    }
+
+    private func append(_ raw: String, date: Date?, turn: String, agent: AgentKind, cursor: inout Cursor, cutoff: Date, now: Date) {
+        guard let date, date >= cutoff, date <= now.addingTimeInterval(300) else { return }
         let clean = ConversationRules.clean(raw)
         guard !clean.isEmpty else { return }
         // Oversized prose is left unclassified instead of rewarding a truncated quotation or code dump.
         guard clean.count <= 12000 else { cursor.assistantSpoke = false; return }
         let normalized = clean.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        let identity = (cursor.turn.isEmpty ? date.ISO8601Format() : cursor.turn) + "\n" + normalized
+        // Codex IDs keep their original form so saved exclusions and quiz records stay valid.
+        let identity = (agent == .codex ? "" : agent.rawValue + "\n") + (turn.isEmpty ? date.ISO8601Format() : turn) + "\n" + normalized
         let id = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
         guard cursor.seen.insert(id).inserted else { return }
         // Older logs can emit both user_message and response_item without turn IDs.
         if let last = cursor.messages.last, last.text == clean, abs(date.timeIntervalSince(last.date)) < 10, !cursor.assistantSpoke { return }
-        cursor.messages.append(ConversationMessage(id: id, date: date, thread: cursor.thread, text: clean, followsAssistant: cursor.assistantSpoke))
+        cursor.messages.append(ConversationMessage(id: id, date: date, thread: cursor.thread.isEmpty ? "local chat" : cursor.thread, text: clean,
+                                                   followsAssistant: cursor.assistantSpoke, agent: agent))
         cursor.assistantSpoke = false
         if cursor.messages.count > 32 { cursor.messages.removeFirst(cursor.messages.count - 32) }
         // IDs are bounded along with excerpts; duplicate records stay adjacent in supported log formats.

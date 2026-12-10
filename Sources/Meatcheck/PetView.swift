@@ -118,7 +118,7 @@ struct PetSummaryView: View {
                 primaryAction
                 if store.session != nil && store.canWrite {
                     HStack(spacing: 12) {
-                        if store.codexConnected && store.conversationEnabled && !store.paused {
+                        if store.sourcesConnected && store.conversationEnabled && !store.paused {
                             Button(store.analyzingConversation || store.refreshing ? "Refreshing…" : "Refresh color") { Task { await store.refreshColor() } }
                                 .disabled(store.analyzingConversation || store.refreshing)
                         }
@@ -137,9 +137,9 @@ struct PetSummaryView: View {
         if !store.canWrite {
             Button("Open Settings") { showDetails(.settings) }.buttonStyle(.borderedProminent)
         } else if store.session == nil {
-            Button("Choose Codex project…", action: store.chooseProject).buttonStyle(.borderedProminent)
-        } else if !store.codexConnected || store.codexSetupIssue != nil {
-            Button("Connect Codex", action: store.connectCodex).buttonStyle(.borderedProminent)
+            Button("Choose project…", action: store.chooseProject).buttonStyle(.borderedProminent)
+        } else if !store.sourcesConnected {
+            Button(store.selectedAgents == [.codex] ? "Connect Codex" : "Connect agents", action: store.connectAgents).buttonStyle(.borderedProminent)
         } else if store.paused {
             Button("Resume", action: store.resume).buttonStyle(.borderedProminent)
         } else if !store.conversationEnabled {

@@ -1,6 +1,7 @@
 import Foundation
 
-public struct CodexProject: Identifiable, Equatable {
+/// A local project folder and the agents that have chatted in it.
+public struct AgentProject: Identifiable, Equatable {
     public let projectID: String
     public let name: String
     public let path: String
@@ -9,6 +10,8 @@ public struct CodexProject: Identifiable, Equatable {
     public internal(set) var label: String
     /// Number of distinct local folders saved under this Codex project.
     public internal(set) var folderCount = 1
+    /// Agents whose saved project list includes this folder.
+    public internal(set) var agents: Set<AgentKind> = [.codex]
     init(projectID: String, name: String, path: String) {
         self.projectID = projectID; self.name = name; self.path = path; label = name
     }

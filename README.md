@@ -2,7 +2,7 @@
 
 A small, transparent desktop pet for staying involved in AI-assisted coding. Native SwiftUI/AppKit, macOS 13+, no external runtime dependencies.
 
-Click the pet to see **your current color, one sentence, and the next step** (Choose project, Connect Codex, Resume, or Get color back) plus a small **Refresh color** link. There are no token totals, stats, or dashboard tabs. Drag the pet to move it; right-click for Codex projects, the setup guide, settings, pause/resume, and color previews.
+Click the pet to see **your current color, one sentence, and the next step** (Choose project, Connect Codex, Resume, or Get color back) plus a small **Refresh color** link. There are no token totals, stats, or dashboard tabs. Drag the pet to move it; right-click for projects, the setup guide, settings, pause/resume, and color previews.
 
 ## Run it
 
@@ -14,15 +14,26 @@ This builds and opens `dist/Meatcheck.app`, locally ad-hoc signed. It does not i
 
 ## Set up
 
-Click the pet, select **Choose Codex project…**, and pick a named project. Meatcheck finds recent local Codex chats and calculates the color for the selected project.
+Check the agents you use in **Setup** (Codex is checked by default), click the pet, select **Choose project…**, and pick a project. Meatcheck reads your recent local chats from every checked agent in that folder, merges them by time, and calculates one color. Each message in the evidence view is labeled with the agent it came from.
 
+| Agent | Chats read from | Project list from |
+| --- | --- | --- |
+| Codex | `$CODEX_HOME/sessions` or `~/.codex/sessions` | `.codex-global-state.json` |
+| Claude Code | `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects` | `projects` in `~/.claude.json` |
+| Gemini CLI | `~/.gemini/tmp/<project>/chats` | `.project_root` files or `~/.gemini/projects.json` |
+
+At least one agent stays checked. Every adapter is read-only and never modifies the agent's files.
+
+- **Claude Code**: only prompts a person typed count, recorded by Claude Code as `turnOrigin` `human`, or `sdk` from a host app such as T3 Code. Tool results, hook and system injections, task notifications, synthetic or peer turns, subagent (sidechain) transcripts, and scripted SDK runs (`sdk-*` entrypoints) are skipped. Pasted content, slash-command wrappers, and system reminders are stripped. Transcripts are found by Claude Code's folder naming for the project path, then scoped by each record's `cwd`. Non-message records are skipped without parsing, and an oversized record (such as a huge tool output) doesn't block the color.
+- **Gemini CLI**: user messages in session files of the project's temp folder (matched by the SHA-256 of the project path or a recorded project root). Subagent sessions are skipped. This adapter has been tested only against synthetic data in the documented format, not a live Gemini CLI install.
+- Prompts that another agent sends through a host app (for example, a delegated child thread) look like typed prompts and may be counted.
 - **Codex** is found at `$CODEX_HOME/sessions`, or `~/.codex/sessions` by default. A previously saved sessions folder that still exists is kept. If nothing is found, the pet says so and shows **Connect Codex**; open Codex, chat in a project, then click it. Connecting immediately recolors the selected project.
 - **ChatGPT is optional.** It is only used by Get color back. Local colors never need it.
 - The **Setup guide** (pet's "How it works" link, right-click menu, or Settings) shows three rows: Codex, Project, ChatGPT, each with one button. **Settings** has the same Codex/Project rows, the per-project chat-coloring toggle, Disconnect Codex, and the ChatGPT connection.
 
-Project names come from Codex. When a project has several local folders, each row is labeled `Name · folder` (or `Name · parent/folder` if folder names match). The row shows the corresponding local path for each choice. Meatcheck lists projects with saved local workspaces and disables workspaces unavailable on this Mac. Choosing the current project again resumes the same session. Existing opt-ins and history are preserved. Sessions restart paused; click **Resume** when ready.
+Project names come from Codex when it knows the folder, otherwise from the folder name. With more than one agent checked, each row shows which agents have used that folder. Claude Code and Gemini CLI entries in hidden home folders (for example `~/.codex/worktrees` or scratch spaces) and in `~/Library` are left out. When a project has several local folders, each row is labeled `Name · folder` (or `Name · parent/folder` if folder names match). The row shows the corresponding local path for each choice. Meatcheck lists projects with saved local workspaces and disables workspaces unavailable on this Mac. Choosing the current project again resumes the same session. Existing opt-ins and history are preserved. Sessions restart paused; click **Resume** when ready.
 
-The project list is a read-only adapter for Codex's saved project metadata (`.codex-global-state.json` in the Codex home), refreshed when opened or on request. It supports current project records and older saved workspace roots, never modifies Codex state, and needs no credentials. This format is not a public API; an unsupported format shows an error. Colors work for any local Codex project. The quiz requires recent chat evidence and readable uncommitted code changes in a Git project.
+The Codex part of the list is a read-only adapter for Codex's saved project metadata (`.codex-global-state.json` in the Codex home), refreshed when opened or on request. It supports current project records and older saved workspace roots, never modifies Codex state, and needs no credentials. This format is not a public API; an unsupported format shows an error. Colors work for any local Codex project. The quiz requires recent chat evidence and readable uncommitted code changes in a Git project.
 
 ## Get color back
 
@@ -35,7 +46,7 @@ Click the pet, then **Get color back**. It opens a small test window directly.
 
 The app uses its own [ChatGPT sign-in connection](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), not credentials extracted from Codex. Account/workspace eligibility and limits apply. Settings offers account management and disconnect.
 
-Requests include up to eight recent user-message excerpts (900 characters each) and five relevant changed-code excerpts (2,400 characters each), scoped to this project. Common credential formats are redacted. No full project paths or unrelated chats are sent. Generating questions is the only action that sends this context to OpenAI; local color tracking needs no account.
+Requests include up to eight recent user-message excerpts from any checked agent (900 characters each) and five relevant changed-code excerpts (2,400 characters each), scoped to this project. Common credential formats are redacted. No full project paths or unrelated chats are sent. Generating questions is the only action that sends this context to OpenAI; local color tracking needs no account.
 
 Three questions must each provide four distinct options, a valid answer, an explanation, and a source excerpt actually present in the supplied code. The app rejects malformed or incomplete results. Questions can still be semantically wrong; source validation is not proof of correctness. No code or model tools are executed.
 

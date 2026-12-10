@@ -133,10 +133,12 @@ public struct AppData: Codable {
     public var quizRecords: [QuizRecord] = []
     public var enabledConversationProjects: Set<String> = []
     public var excludedConversationMessages: Set<String> = []
+    /// Agents whose local chats color the pet. Older history files default to Codex only.
+    public var selectedAgents: Set<AgentKind> = [.codex]
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sessions, activeSessionID, codexDirectory, reminderMinutes, alwaysOnTop
-        case enabledConversationProjects, excludedConversationMessages, quizRecords, planWelcomeShown
+        case enabledConversationProjects, excludedConversationMessages, quizRecords, planWelcomeShown, selectedAgents
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -150,6 +152,9 @@ public struct AppData: Codable {
         alwaysOnTop = try values.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? true
         enabledConversationProjects = try values.decodeIfPresent(Set<String>.self, forKey: .enabledConversationProjects) ?? []
         excludedConversationMessages = try values.decodeIfPresent(Set<String>.self, forKey: .excludedConversationMessages) ?? []
+        // Unknown agent names from a newer build are dropped rather than failing the whole history file.
+        let agents = Set((try? values.decodeIfPresent([String].self, forKey: .selectedAgents))??.compactMap(AgentKind.init(rawValue:)) ?? [])
+        selectedAgents = agents.isEmpty ? [.codex] : agents
     }
 }
 

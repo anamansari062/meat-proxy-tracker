@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 step() { printf '\n== %s\n' "$1"; }
 step "Unit tests";            swift test
-step "Codex projects";        ./scripts/verify-projects.sh
+step "Projects & agents";      ./scripts/verify-projects.sh
 step "Get color back (AI)";   ./scripts/verify-ai-quiz.sh
 step "Quiz grading";          ./scripts/verify-quiz.sh
 step "Color preview";         ./scripts/verify-demo.sh

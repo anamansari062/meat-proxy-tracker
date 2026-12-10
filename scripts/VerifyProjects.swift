@@ -78,5 +78,35 @@ import MeatcheckCore
         for _ in 0..<100 where missing.conversation == nil { try await Task.sleep(nanoseconds: 20_000_000) }
         precondition(missing.codexConnected && missing.codexSetupIssue == nil && missing.conversation?.mood == .driving && missing.juiceLevel != nil, "Connecting Codex must update the selected project's color")
         print("Codex project selection passed: named catalog with distinct multi-folder labels, auto-connect to the conventional sessions folder, saved-source preservation, actionable missing setup, instant recolor on Connect Codex, same-session resume, cancellation safety, unavailable folders, persisted selection, and chat boundaries across project switches.")
+
+        // Multi-agent: a synthetic home with Claude Code history only. Codex can be unchecked and a Claude-only project colors the pet.
+        let agentHome = directory.appendingPathComponent("agent-home"); try? FileManager.default.removeItem(at: agentHome)
+        let delta = directory.appendingPathComponent("delta"); try FileManager.default.createDirectory(at: delta, withIntermediateDirectories: true)
+        let deltaPath = ProjectScope.canonical(delta.path)
+        let claudeFolder = agentHome.appendingPathComponent(".claude/projects").appendingPathComponent(AgentSessionFiles.claudeSlug(deltaPath))
+        try FileManager.default.createDirectory(at: claudeFolder, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["projects": [deltaPath: [:], second.path: [:]]]).write(to: agentHome.appendingPathComponent(".claude.json"))
+        var transcript = Data()
+        for (i, text) in ["I suspect the cache misses because keys include the timestamp; I tested two requests.", "We should hash only the path because stable keys avoid duplicate writes. I checked the boundary.", "I expect an empty path to be rejected. Verify that the guard returns early."].enumerated() {
+            transcript += try JSONSerialization.data(withJSONObject: ["type": "user", "cwd": deltaPath, "sessionId": "claude-delta", "promptId": "p\(i)", "turnOrigin": "human",
+                                                                      "timestamp": Date().addingTimeInterval(-50 + Double(i)).ISO8601Format(), "message": ["role": "user", "content": text]])
+            transcript.append(10)
+        }
+        try transcript.write(to: claudeFolder.appendingPathComponent("claude-delta.jsonl"))
+        let multi = AppStore(projectStateFile: state, codexHome: codexHome, agentHome: agentHome)
+        multi.setAgent(.claude, enabled: true)
+        for _ in 0..<100 where !multi.codexProjects.contains(where: { $0.path == deltaPath }) { try await Task.sleep(nanoseconds: 20_000_000) }
+        precondition(multi.selectedAgents == [.codex, .claude] && multi.codexProjects.first { $0.path == second.path }?.agents == [.codex, .claude], "Shared folders must list both agents")
+        multi.setAgent(.codex, enabled: false)
+        for _ in 0..<100 where multi.codexProjects.contains(where: { $0.label == "Alpha" }) { try await Task.sleep(nanoseconds: 20_000_000) }
+        precondition(multi.selectedAgents == [.claude] && !multi.codexProjects.contains { $0.label == "Alpha" }, "Unchecked agents' projects must not be listed")
+        multi.setAgent(.claude, enabled: false)
+        precondition(multi.selectedAgents == [.claude], "At least one agent must stay selected")
+        await multi.selectCodexProject(multi.codexProjects.first { $0.path == deltaPath }!)
+        for _ in 0..<100 where multi.conversation == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        precondition(multi.sourcesConnected && multi.conversation?.messages.map(\.agent) == [.claude, .claude, .claude] && multi.conversation?.mood == .driving && multi.juiceLevel != nil,
+                     "A Claude-only project must color the pet from Claude Code chats")
+        let persisted = try history.load().selectedAgents; precondition(persisted == [.claude], "Agent selection must persist")
+        print("Multi-agent selection passed: merged Codex/Claude project list with per-folder agents, unchecked agents hidden, one agent always selected, Claude-only project colored from Claude Code chats, selection persisted.")
     }
 }
