@@ -6,6 +6,6 @@ swift build
 swiftc -DDEBUG -target "$(uname -m)-apple-macos13.0" -I .build/debug/Modules \
     Sources/Meatcheck/AppStore.swift Sources/Meatcheck/Views.swift \
     Sources/Meatcheck/PetView.swift Sources/Meatcheck/PetPreview.swift \
-    Sources/Meatcheck/ChatEvidenceView.swift Sources/Meatcheck/QuizView.swift Sources/Meatcheck/PlanConnectionView.swift scripts/VerifyAIQuiz.swift \
+    Sources/Meatcheck/ChatEvidenceView.swift Sources/Meatcheck/QuizView.swift scripts/VerifyAIQuiz.swift \
     .build/debug/MeatcheckCore.build/*.o -o .build/verify-ai-quiz
 .build/verify-ai-quiz --data-directory "$TASK_PROJECT_ROOT/.build/ai-quiz-verification"

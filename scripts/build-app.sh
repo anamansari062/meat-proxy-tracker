@@ -23,10 +23,18 @@ cat > "$TASK_APP_DIR/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# Question service for Get color back (see proxy/README.md). Without a URL the build has no code checks.
+if [ -n "${MEATCHECK_QUIZ_URL:-}" ]; then
+  plutil -insert MeatcheckQuizURL -string "$MEATCHECK_QUIZ_URL" "$TASK_APP_DIR/Contents/Info.plist"
+  if [ -n "${MEATCHECK_QUIZ_TOKEN:-}" ]; then
+    plutil -insert MeatcheckQuizToken -string "$MEATCHECK_QUIZ_TOKEN" "$TASK_APP_DIR/Contents/Info.plist"
+  fi
+else
+  echo "Note: MEATCHECK_QUIZ_URL is not set; this build has no Get color back test." >&2
+fi
 swift scripts/make-icon.swift "$TASK_PROJECT_ROOT/.build/Meatcheck.iconset"
 iconutil -c icns .build/Meatcheck.iconset -o "$TASK_APP_DIR/Contents/Resources/AppIcon.icns"
-# Use a stable Developer ID/Apple Development identity when configured. Ad-hoc
-# development builds reconnect through the browser if prior credentials are locked.
+# Use a stable Developer ID/Apple Development identity when configured; otherwise ad-hoc sign.
 TASK_SIGNING_IDENTITY="${MEATCHECK_SIGNING_IDENTITY:--}"
 codesign --force --sign "$TASK_SIGNING_IDENTITY" "$TASK_APP_DIR"
 printf 'Built %s\n' "$TASK_APP_DIR"

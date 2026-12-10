@@ -3,35 +3,25 @@ import Foundation
 import MeatcheckCore
 import SwiftUI
 
-actor FixtureQuizPlan: QuizPlanProvider {
-    private var connected = false
+actor FixtureQuizService: QuizGenerator {
     private var calls = 0
     private var last: AIQuizContext?
-    private var blocked = false
-    func blockSavedConnection() { blocked = true }
-    func state(loadModels: Bool) throws -> PlanConnectionState {
-        if loadModels && blocked && connected { connected = false; throw AIQuizError.reconnect }
-        return PlanConnectionState(accounts: connected ? [PlanAccount(clientID: "fixture", subject: "synthetic-user", email: "fixture@example.invalid", connected: true, sharing: true)] : [],
-                            activeID: connected ? "fixture" : nil, models: connected ? [PlanModel(slug: "fixture-model", name: "Fixture model")] : [], sessionOnly: true)
-    }
-    func signIn(existingID: String?, open: @Sendable @escaping (URL) async throws -> Void) throws -> PlanConnectionState { connected = true; blocked = false; return try state(loadModels: true) }
-    func select(_ id: String) throws -> PlanConnectionState { try state(loadModels: true) }
-    func disconnect() throws -> PlanConnectionState { connected = false; return try state(loadModels: false) }
-    func cancelSignIn() { }
+    private var failure: AIQuizError?
+    func fail(with error: AIQuizError?) { failure = error }
     func count() -> Int { calls }
     func context() -> AIQuizContext? { last }
-    func generate(context: AIQuizContext, model: String) async throws -> UnderstandingQuiz {
+    func generate(context: AIQuizContext) async throws -> UnderstandingQuiz {
         calls += 1; last = context
         try await Task.sleep(nanoseconds: 200_000_000)
-        guard connected else { throw AIQuizError.connection("Fixture disconnected") }
+        if let failure { throw failure }
         let excerpt = context.code[0]
         let questions: [[String: Any]] = (1...3).map { index in
             ["prompt": "Question \(index): what behavior does this retry code guarantee?", "source_path": excerpt.path,
              "source_excerpt": excerpt.text, "options": ["Expected retry behavior.", "It deletes data.", "It retries forever.", "It changes unrelated files."],
              "correct_index": 0, "explanation": "The retry condition and return values implement the expected retry behavior."]
         }
-        let output = try JSONSerialization.data(withJSONObject: ["topic": "Retry behavior", "insufficient_context": false, "questions": questions])
-        return try AIQuizOutput.validate(output, context: context, model: model)
+        let output = try JSONSerialization.data(withJSONObject: ["topic": "Retry behavior", "insufficient_context": false, "questions": questions, "model": "fixture-model"])
+        return try AIQuizOutput.validate(output, context: context, model: "fixture-model")
     }
 }
 @main
@@ -63,21 +53,21 @@ struct VerifyAIQuiz {
         var fixture = AppData(); let session = WorkSession(projectPath: root.path)
         fixture.sessions = [session]; fixture.activeSessionID = session.id; fixture.codexDirectory = logs.path; fixture.enabledConversationProjects = [ProjectScope.canonical(root.path)]
         let history = HistoryStore(file: directory.appendingPathComponent("history.json")); try history.save(fixture)
-        let plan = FixtureQuizPlan(), store = AppStore(quizPlan: plan)
+        let service = FixtureQuizService(), store = AppStore(quizService: service)
         store.resume()
         for _ in 0..<100 where store.conversation == nil { await store.refreshConversation(force: true); try await Task.sleep(nanoseconds: 30_000_000) }
         precondition(store.needsCodeCheck)
+        // Nothing is sent before the person allows it.
         await store.startRecoveryTest()
-        let beforeConnect = await plan.count()
-        precondition(beforeConnect == 0 && !store.planReady && store.quiz == nil, "The direct recovery action must request connection first")
+        let beforeConsent = await service.count()
+        precondition(beforeConsent == 0 && !store.quizSharingAccepted && store.quiz == nil, "The test must ask before sending excerpts")
         await store.prepareQuizContext(); precondition(store.quizContext?.code.first?.path == "retry.py")
-        store.generateContextQuiz(); let initialCalls = await plan.count(); precondition(initialCalls == 0 && store.quiz == nil, "Generated before connection")
-        store.connectPlan()
-        for _ in 0..<100 where store.connectingPlan { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(store.planReady && store.planSessionOnly && store.data.planWelcomeShown && !store.paused)
+        store.generateContextQuiz(); let initialCalls = await service.count(); precondition(initialCalls == 0 && store.quiz == nil, "Generated before consent")
+        store.setQuizSharing(true)
+        let savedConsent = try history.load().quizSharingAccepted; precondition(savedConsent, "Consent must persist")
         await store.prepareQuizContext()
         store.selectedQuizPaths = []; store.generateContextQuiz()
-        let noSourceCalls = await plan.count(); precondition(noSourceCalls == 0)
+        let noSourceCalls = await service.count(); precondition(noSourceCalls == 0)
         store.selectedQuizPaths = ["retry.py"]
         store.selectedQuizChats = Set(store.quizContext!.chats.prefix(2).map(\.id))
         store.generateContextQuiz(); store.cancelQuizGeneration()
@@ -85,28 +75,28 @@ struct VerifyAIQuiz {
         precondition(store.quiz == nil && store.data.quizRecords.isEmpty)
         store.generateContextQuiz()
         for _ in 0..<100 where store.generatingQuiz { try await Task.sleep(nanoseconds: 20_000_000) }
-        let quiz = store.quiz!; let sent = await plan.context()!
+        let quiz = store.quiz!; let sent = await service.context()!
         precondition(sent.chats.count == 2 && sent.code.count == 1 && quiz.model == "fixture-model")
         let answers = Dictionary(uniqueKeysWithValues: quiz.questions.map { q in (q.id, q.choices.first { $0.text == "Expected retry behavior." }!.id) })
         await store.submitQuiz(answers)
         precondition(store.quizOutcome?.passed == true && store.juiceLevel == 1 && store.conversation?.mood == .passenger)
         let saved = String(decoding: try Data(contentsOf: history.file), as: UTF8.self)
-        precondition(!saved.contains("def retry") && !saved.contains("fixture-access") && !saved.contains("Expected retry behavior"))
-        // An isolated second store exercises the simplified connected path end to end.
-        // Its saved metadata has no passing recovery, so no real history or account is touched.
-        try history.save(fixture)
-        let direct = AppStore(quizPlan: plan)
+        precondition(!saved.contains("def retry") && !saved.contains("Expected retry behavior"))
+        // With consent already given, Get color back opens the test in one step and reopening never re-requests.
+        var consented = fixture; consented.quizSharingAccepted = true
+        try history.save(consented)
+        let direct = AppStore(quizService: service)
         direct.resume()
         for _ in 0..<100 where direct.conversation == nil { await direct.refreshConversation(force: true); try await Task.sleep(nanoseconds: 20_000_000) }
-        let beforeDirect = await plan.count()
+        let beforeDirect = await service.count()
         await direct.startRecoveryTest()
         for _ in 0..<100 where direct.generatingQuiz { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(direct.quiz?.questions.count == 3 && direct.planReady, "Connected recovery must open the test without a model/context dashboard")
-        let afterDirect = await plan.count()
+        precondition(direct.quiz?.questions.count == 3, "Consented recovery must open the test directly")
+        let afterDirect = await service.count()
         precondition(afterDirect == beforeDirect + 1, "One click should generate exactly one test")
         await direct.startRecoveryTest()
-        let repeated = await plan.count()
-        precondition(repeated == afterDirect, "Reopening an existing test must not consume another request")
+        let repeated = await service.count()
+        precondition(repeated == afterDirect, "Reopening an existing test must not send another request")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 540), styleMask: [.borderless], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: QuizView(store: direct).padding(22).background(Color(nsColor: .windowBackgroundColor)))
         window.appearance = NSAppearance(named: .darkAqua); window.contentView = host
@@ -118,18 +108,26 @@ struct VerifyAIQuiz {
             host.cacheDisplay(in: host.bounds, to: image)
             try image.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("outputs/meatcheck-simple-test.png"))
         }
-        await plan.blockSavedConnection()
-        let denied = AppStore(quizPlan: plan)
-        denied.resume()
-        for _ in 0..<100 where denied.conversation == nil { await denied.refreshConversation(force: true); try await Task.sleep(nanoseconds: 20_000_000) }
-        await denied.startRecoveryTest()
-        precondition(!denied.planReady && denied.quiz == nil && !denied.generatingQuiz && denied.connectionError?.contains("browser") == true, "A failed credential load must show reconnect, not keep retrying")
-        let deniedCalls = await plan.count(); precondition(deniedCalls == repeated)
-        denied.connectPlan()
-        for _ in 0..<100 where denied.connectingPlan { try await Task.sleep(nanoseconds: 20_000_000) }
-        await denied.startRecoveryTest()
-        for _ in 0..<100 where denied.generatingQuiz { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(denied.quiz?.questions.count == 3, "Browser reconnect must recover the test flow")
-        print("AI quiz app flow passed: blocked credential routes to reconnect and resumes after approval; direct connected test, connection permission gate, no duplicate generation; explicit connection and selected-context generation; cancellation; Python support; source-grounded questions; existing refill rules; no chat/code/credentials in history.")
+        // Turning sharing off clears the open test and blocks further requests.
+        direct.setQuizSharing(false)
+        await direct.startRecoveryTest()
+        let afterRevoke = await service.count()
+        precondition(direct.quiz == nil && afterRevoke == repeated, "Revoked consent must stop requests")
+        // A busy service shows a retryable message and applies no refill.
+        try history.save(consented)
+        await service.fail(with: .busy)
+        let busy = AppStore(quizService: service)
+        busy.resume()
+        for _ in 0..<100 where busy.conversation == nil { await busy.refreshConversation(force: true); try await Task.sleep(nanoseconds: 20_000_000) }
+        await busy.startRecoveryTest()
+        for _ in 0..<100 where busy.generatingQuiz { try await Task.sleep(nanoseconds: 20_000_000) }
+        precondition(busy.quiz == nil && busy.quizError == AIQuizError.busy.localizedDescription && busy.juiceLevel != 1, "Busy service must not refill")
+        // A build without a question service says so instead of sending anything.
+        let unconfigured = AppStore(quizService: nil)
+        unconfigured.resume()
+        for _ in 0..<100 where unconfigured.conversation == nil { await unconfigured.refreshConversation(force: true); try await Task.sleep(nanoseconds: 20_000_000) }
+        await unconfigured.startRecoveryTest()
+        precondition(!unconfigured.quizServiceAvailable && unconfigured.quizError == AIQuizError.notConfigured.localizedDescription && unconfigured.quiz == nil)
+        print("AI quiz app flow passed: consent gate before any request, persisted consent, one-step test after consent, no duplicate generation, selected-context generation, cancellation, revoked consent stops requests, busy service applies no refill, unconfigured builds send nothing; source-grounded questions; existing refill rules; no chat/code in history.")
     }
 }

@@ -129,7 +129,8 @@ public struct AppData: Codable {
     public var codexDirectory: String?
     public var reminderMinutes = 20
     public var alwaysOnTop = true
-    public var planWelcomeShown = false
+    /// The person agreed to send bounded chat and code excerpts to Meatcheck's question service.
+    public var quizSharingAccepted = false
     public var quizRecords: [QuizRecord] = []
     public var enabledConversationProjects: Set<String> = []
     public var excludedConversationMessages: Set<String> = []
@@ -138,11 +139,12 @@ public struct AppData: Codable {
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sessions, activeSessionID, codexDirectory, reminderMinutes, alwaysOnTop
-        case enabledConversationProjects, excludedConversationMessages, quizRecords, planWelcomeShown, selectedAgents
+        case enabledConversationProjects, excludedConversationMessages, quizRecords, quizSharingAccepted, selectedAgents
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        planWelcomeShown = try values.decodeIfPresent(Bool.self, forKey: .planWelcomeShown) ?? false
+        // Consent given for the old ChatGPT flow named a different recipient, so it isn't carried over.
+        quizSharingAccepted = try values.decodeIfPresent(Bool.self, forKey: .quizSharingAccepted) ?? false
         quizRecords = try values.decodeIfPresent([QuizRecord].self, forKey: .quizRecords) ?? []
         schemaVersion = try values.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         sessions = try values.decodeIfPresent([WorkSession].self, forKey: .sessions) ?? []
