@@ -17,7 +17,10 @@ public struct AgentProject: Identifiable, Equatable {
     }
     public var id: String { projectID + ":" + path }
     public var folderName: String { URL(fileURLWithPath: path).lastPathComponent }
-    public var available: Bool {
+    public var available: Bool { isAvailable() }
+    public func isAvailable(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        // Never stat ~/Documents, ~/Desktop, or ~/Downloads just to render the project list.
+        if ProtectedFolders.isProtected(path, home: home) { return true }
         var directory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
     }

@@ -167,11 +167,11 @@ final class AgentSourcesTests: XCTestCase {
         XCTAssertEqual(try AgentProjectCatalog.claude(stateFile: base.appendingPathComponent("absent.json")), [])
     }
 
-    func testSelectedAgentsDecodeWithDefaults() throws {
-        XCTAssertEqual(try JSONDecoder().decode(AppData.self, from: Data("{}".utf8)).selectedAgents, [.codex])
-        XCTAssertEqual(try JSONDecoder().decode(AppData.self, from: Data(#"{"selectedAgents":["claude","future-agent"]}"#.utf8)).selectedAgents, [.claude])
-        XCTAssertEqual(try JSONDecoder().decode(AppData.self, from: Data(#"{"selectedAgents":[]}"#.utf8)).selectedAgents, [.codex])
-        var data = AppData(); data.selectedAgents = [.claude, .gemini]
-        XCTAssertEqual(try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(data)).selectedAgents, [.claude, .gemini])
+    func testFollowLatestProjectDecodesWithDefault() throws {
+        XCTAssertTrue(try JSONDecoder().decode(AppData.self, from: Data("{}".utf8)).followLatestProject)
+        // History from the agent-checkbox build still loads; the old selection is ignored.
+        XCTAssertTrue(try JSONDecoder().decode(AppData.self, from: Data(#"{"selectedAgents":["claude"]}"#.utf8)).followLatestProject)
+        var data = AppData(); data.followLatestProject = false
+        XCTAssertFalse(try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(data)).followLatestProject)
     }
 }

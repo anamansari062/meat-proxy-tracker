@@ -3,12 +3,27 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Per-IP limit on quiz generations. Each call is one Claude Opus 5.5 request.
+[vars]
+# Hosted public-demo budget controls: 1 test per IP per UTC day, and a hard global daily cap.
+DAILY_IP_LIMIT = "1"
+DAILY_GLOBAL_LIMIT = "100"
+CLAUDE_MODEL = "claude-sonnet-5-5"
+
+# Short-window burst limiter per IP (runs before body parsing or Durable Object access).
 [[ratelimits]]
 name = "QUIZ_LIMITER"
 namespace_id = "1001"
-simple = { limit = 6, period = 60 }
+simple = { limit = 2, period = 60 }
 
-# Secrets (never commit them):
+# Strongly consistent SQLite Durable Object for atomic per-IP daily + global daily quotas.
+[[durable_objects.bindings]]
+name = "QUOTA_GUARD"
+class_name = "QuotaGuard"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QuotaGuard"]
+
+# Required secrets (never commit them):
 #   wrangler secret put ANTHROPIC_API_KEY
 #   wrangler secret put APP_TOKEN

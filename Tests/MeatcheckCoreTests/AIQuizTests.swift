@@ -64,4 +64,66 @@ final class AIQuizTests: XCTestCase {
         XCTAssertEqual(value.code.map(\.path), ["retry.py"])
         XCTAssertLessThanOrEqual(value.characterCount, 22000)
     }
+
+    func testTranscriptCodeExtractorReadsClaudeAndCodexEditsWithoutTouchingDocuments() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("meatcheck-transcript-code-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        // Project path inside a simulated Documents folder that does not even exist on disk.
+        let projectPath = tmp.appendingPathComponent("Documents/demo-app").path
+        let claudeRoot = tmp.appendingPathComponent(".claude/projects")
+        let slugDir = claudeRoot.appendingPathComponent(AgentSessionFiles.claudeSlug(projectPath))
+        let codexDir = tmp.appendingPathComponent(".codex/sessions")
+        try FileManager.default.createDirectory(at: slugDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
+
+        let claudeRecord: [String: Any] = [
+            "type": "assistant",
+            "cwd": projectPath,
+            "timestamp": Date().ISO8601Format(),
+            "message": [
+                "role": "assistant",
+                "content": [[
+                    "type": "tool_use",
+                    "name": "Edit",
+                    "input": [
+                        "file_path": projectPath + "/Sources/Retry.swift",
+                        "new_string": "func retry(attempts: Int) -> Bool {\n    let key = \"sk-ant-api03-secret1234567890123456\"\n    return attempts < 3 && !key.isEmpty\n}",
+                    ],
+                ]],
+            ],
+        ]
+        var claudeData = try JSONSerialization.data(withJSONObject: claudeRecord); claudeData.append(10)
+        try claudeData.write(to: slugDir.appendingPathComponent("session.jsonl"))
+
+        let patch = """
+        *** Begin Patch
+        *** Update File: scripts/check.py
+        @@
+        +def verify_limit(count):
+        +    if count >= 3:
+        +        return False
+        +    return True
+        *** End Patch
+        """
+        let meta = try JSONSerialization.data(withJSONObject: ["type": "session_meta", "timestamp": Date().ISO8601Format(), "payload": ["cwd": projectPath, "source": "cli"]])
+        let call = try JSONSerialization.data(withJSONObject: ["type": "response_item", "timestamp": Date().ISO8601Format(), "payload": ["type": "custom_tool_call", "name": "apply_patch", "input": patch]])
+        try (meta + Data([10]) + call + Data([10])).write(to: codexDir.appendingPathComponent("codex.jsonl"))
+
+        let sources = [
+            ConversationSource(agent: .claude, directory: claudeRoot),
+            ConversationSource(agent: .codex, directory: codexDir),
+        ]
+        let snapshot = TranscriptCodeExtractor.extract(sources: sources, projectPath: projectPath)
+        XCTAssertTrue(snapshot.codeContext.hasPrefix("transcript:"))
+        XCTAssertEqual(Set(snapshot.excerpts.map(\.path)), ["Sources/Retry.swift", "scripts/check.py"])
+
+        let report = ConversationReport(messages: [
+            ConversationMessage(id: "1", date: Date(), thread: "t", text: "Fix retry limit handling."),
+            ConversationMessage(id: "2", date: Date(), thread: "t", text: "Check verify_limit boundary."),
+        ])
+        let context = try AIQuizContextBuilder.build(session: WorkSession(projectPath: projectPath), report: report, transcript: snapshot)
+        XCTAssertEqual(context.code.count, 2)
+        XCTAssertFalse(context.prompt.contains("Documents/demo-app"), "Full Documents path must never leave the Mac")
+        XCTAssertFalse(context.prompt.contains("sk-ant-api03-secret"), "Credentials must be redacted")
+    }
 }

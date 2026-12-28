@@ -30,6 +30,11 @@ public enum GitRepository {
         }
         return URL(fileURLWithPath: path).resolvingSymlinksInPath()
     }
+    /// Up to `limit` tracked file paths, used only to guess the kind of project locally.
+    public static func trackedFiles(at directory: URL, limit: Int = 5000) -> [String] {
+        guard let result = try? run(directory, ["ls-files", "-z"], limit: 1_000_000), result.code == 0 else { return [] }
+        return Array(result.text.split(separator: 0).prefix(limit).compactMap { String(data: $0, encoding: .utf8) })
+    }
     public static func snapshot(at directory: URL) throws -> RepositorySnapshot {
         let head = try run(directory, ["rev-parse", "--verify", "HEAD"])
         let reference: String

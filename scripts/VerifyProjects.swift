@@ -37,7 +37,9 @@ import MeatcheckCore
         let store = AppStore(projectStateFile: state, codexHome: codexHome)
         await store.refreshCodexProjects()
         func project(_ label: String) -> CodexProject { store.codexProjects.first { $0.label == label }! }
-        precondition(store.codexProjects.map(\.label) == ["Alpha", "Beta", "Gamma · gamma-one/app", "Gamma · gamma-two/app", "Unavailable"], "Named projects need distinct labels")
+        precondition(store.codexProjects.map(\.label).sorted() == ["Alpha", "Beta", "Gamma · gamma-one/app", "Gamma · gamma-two/app", "Unavailable"], "Named projects need distinct labels")
+        precondition(Set(store.codexProjects.prefix(2).map(\.label)) == ["Alpha", "Beta"] && store.codexProjects.count == 5,
+                     "Projects with recent chats come first and merge with their saved entries")
         await store.selectCodexProject(project("Alpha"))
         precondition(store.data.codexDirectory == logs.path && store.codexSetupIssue == nil, "Choosing a project must connect the standard Codex sessions folder")
         precondition(store.session?.projectName == "Alpha" && store.conversationEnabled && !store.paused)
@@ -67,19 +69,19 @@ import MeatcheckCore
         await kept.refreshCodexProjects(); await kept.selectCodexProject(kept.codexProjects.first { $0.label == "Beta" }!)
         precondition(kept.data.codexDirectory == legacy.path, "A previously saved compatible source must be preserved")
 
-        // Missing Codex chats: the project is still chosen, the pet explains what to do, and Connect Codex recolors immediately.
+        // Missing Codex chats: the project is still chosen, the pet explains it plainly, and chats appearing later recolor it with no Connect step.
         try history.save(AppData())
         let missing = AppStore(projectStateFile: state, codexHome: emptyHome)
         await missing.refreshCodexProjects(); await missing.selectCodexProject(missing.codexProjects.first { $0.label == "Beta" }!)
         precondition(missing.session?.projectName == "Beta" && !missing.codexConnected && missing.juiceLevel == nil, "No source must mean a clear waiting state, not a guessed color")
-        precondition(missing.codexSetupIssue?.contains("Connect Codex") == true && missing.petMessage == missing.codexSetupIssue, "Missing setup must be actionable from the pet")
+        precondition(missing.juiceTitle == "No agent chats found" && missing.petMessage.hasPrefix("No Codex, Claude Code, or Gemini CLI chats"), "Missing chats must be explained without asking the user to connect anything")
         try FileManager.default.copyItem(at: logs, to: emptyHome.appendingPathComponent("sessions"))
-        missing.connectCodex()
+        await missing.followLatestProject(force: true)
         for _ in 0..<100 where missing.conversation == nil { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(missing.codexConnected && missing.codexSetupIssue == nil && missing.conversation?.mood == .driving && missing.juiceLevel != nil, "Connecting Codex must update the selected project's color")
-        print("Codex project selection passed: named catalog with distinct multi-folder labels, auto-connect to the conventional sessions folder, saved-source preservation, actionable missing setup, instant recolor on Connect Codex, same-session resume, cancellation safety, unavailable folders, persisted selection, and chat boundaries across project switches.")
+        precondition(missing.codexConnected && missing.codexSetupIssue == nil && missing.conversation?.mood == .driving && missing.juiceLevel != nil, "Codex chats appearing later must color the selected project automatically")
+        print("Codex project selection passed: named catalog with distinct multi-folder labels, auto-connect to the conventional sessions folder, saved-source preservation, plain missing-chats state, automatic recolor when Codex chats appear, same-session resume, cancellation safety, unavailable folders, persisted selection, and chat boundaries across project switches.")
 
-        // Multi-agent: a synthetic home with Claude Code history only. Codex can be unchecked and a Claude-only project colors the pet.
+        // Multi-agent: Codex plus a synthetic home with Claude Code history. Every agent found is read, with nothing to check or connect.
         let agentHome = directory.appendingPathComponent("agent-home"); try? FileManager.default.removeItem(at: agentHome)
         let delta = directory.appendingPathComponent("delta"); try FileManager.default.createDirectory(at: delta, withIntermediateDirectories: true)
         let deltaPath = ProjectScope.canonical(delta.path)
@@ -92,21 +94,42 @@ import MeatcheckCore
                                                                       "timestamp": Date().addingTimeInterval(-50 + Double(i)).ISO8601Format(), "message": ["role": "user", "content": text]])
             transcript.append(10)
         }
-        try transcript.write(to: claudeFolder.appendingPathComponent("claude-delta.jsonl"))
+        let claudeLog = claudeFolder.appendingPathComponent("claude-delta.jsonl")
+        try transcript.write(to: claudeLog)
+        func touch(_ file: URL) throws { try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path) }
+        try history.save(AppData())
         let multi = AppStore(projectStateFile: state, codexHome: codexHome, agentHome: agentHome)
-        multi.setAgent(.claude, enabled: true)
-        for _ in 0..<100 where !multi.codexProjects.contains(where: { $0.path == deltaPath }) { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(multi.selectedAgents == [.codex, .claude] && multi.codexProjects.first { $0.path == second.path }?.agents == [.codex, .claude], "Shared folders must list both agents")
-        multi.setAgent(.codex, enabled: false)
-        for _ in 0..<100 where multi.codexProjects.contains(where: { $0.label == "Alpha" }) { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(multi.selectedAgents == [.claude] && !multi.codexProjects.contains { $0.label == "Alpha" }, "Unchecked agents' projects must not be listed")
-        multi.setAgent(.claude, enabled: false)
-        precondition(multi.selectedAgents == [.claude], "At least one agent must stay selected")
-        await multi.selectCodexProject(multi.codexProjects.first { $0.path == deltaPath }!)
+        await multi.refreshCodexProjects()
+        precondition(multi.detectedAgents == [.codex, .claude] && multi.codexProjects.first { $0.path == second.path }?.agents == [.codex, .claude], "Every agent found is used; shared folders list both")
+        precondition(multi.codexProjects.contains { $0.path == deltaPath } && multi.codexProjects.contains { $0.label == "Alpha" }, "Projects from every agent are listed")
+        print("Multi-agent detection passed: Codex and Claude Code found without checkboxes, merged project list with per-folder agents.")
+
+        // Following: a fresh install tracks the project of the newest chat in any agent, switches as you move, and stops once you pin one.
+        precondition(multi.session == nil && multi.data.followLatestProject, "Fresh installs follow the latest project")
+        try touch(claudeLog)
+        await multi.followLatestProject(force: true)
+        precondition(multi.session?.projectPath == deltaPath && !multi.paused && multi.conversationEnabled, "Must follow the newest (Claude Code) chat and start tracking right away")
         for _ in 0..<100 where multi.conversation == nil { try await Task.sleep(nanoseconds: 20_000_000) }
-        precondition(multi.sourcesConnected && multi.conversation?.messages.map(\.agent) == [.claude, .claude, .claude] && multi.conversation?.mood == .driving && multi.juiceLevel != nil,
-                     "A Claude-only project must color the pet from Claude Code chats")
-        let persisted = try history.load().selectedAgents; precondition(persisted == [.claude], "Agent selection must persist")
-        print("Multi-agent selection passed: merged Codex/Claude project list with per-folder agents, unchecked agents hidden, one agent always selected, Claude-only project colored from Claude Code chats, selection persisted.")
+        precondition(multi.conversation?.messages.map(\.agent) == [.claude, .claude, .claude] && multi.conversation?.mood == .driving && multi.juiceLevel != nil, "A Claude-only project colors the pet from Claude Code chats")
+        let deltaSession = multi.session!.id
+        try touch(logs.appendingPathComponent("beta.jsonl"))
+        await multi.followLatestProject()
+        precondition(multi.session?.projectPath == deltaPath, "Checks are throttled; a non-forced check right away does nothing")
+        await multi.followLatestProject(force: true)
+        precondition(multi.session?.projectName == "Beta" && !multi.paused, "Must switch to the project of a newer Codex chat")
+        try touch(claudeLog); await multi.followLatestProject(force: true)
+        precondition(multi.session?.id == deltaSession && multi.session?.endedAt == nil, "Returning to a project resumes its earlier session")
+        multi.pause(); try touch(logs.appendingPathComponent("beta.jsonl")); await multi.followLatestProject(force: true)
+        precondition(multi.session?.id == deltaSession, "A paused pet doesn't switch projects")
+        multi.resume()
+        await multi.selectCodexProject(multi.codexProjects.first { $0.label == "Alpha" }!)
+        precondition(!multi.data.followLatestProject && multi.session?.projectName == "Alpha", "Choosing a project pins it")
+        try touch(claudeLog); await multi.followLatestProject(force: true)
+        precondition(multi.session?.projectName == "Alpha", "A pinned project stays put")
+        multi.setFollowLatestProject(true)
+        for _ in 0..<100 where multi.session?.projectPath != deltaPath { try await Task.sleep(nanoseconds: 20_000_000) }
+        let following = try history.load().followLatestProject
+        precondition(multi.session?.id == deltaSession && following, "Following again jumps to the latest project and persists")
+        print("Project following passed: newest chat across agents, immediate tracking, throttled checks, switching both ways with session reuse, pause respected, pin and unpin persisted.")
     }
 }

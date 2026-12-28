@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { INSTRUCTIONS, MODEL, QuizOutput, type QuizRequest, userContent } from "./quiz";
+import { instructionsFor, MODEL, QuizOutput, type QuizRequest, userContent } from "./quiz";
 
 export type GenerationResult =
   | { kind: "quiz"; output: QuizOutput; model: string }
@@ -11,20 +11,20 @@ export type GenerationResult =
 
 export type Generate = (request: QuizRequest) => Promise<GenerationResult>;
 
-export function claudeGenerator(apiKey: string): Generate {
-  // Two SDK retries cover transient overloads; the app shows a retry button beyond that.
-  const client = new Anthropic({ apiKey, maxRetries: 2, timeout: 120_000 });
+export function claudeGenerator(apiKey: string, modelOverride?: string): Generate {
+  const model = modelOverride?.trim() || MODEL;
+  // Single retry covers a transient blip without multiplying spend on repeated failures.
+  const client = new Anthropic({ apiKey, maxRetries: 1, timeout: 120_000 });
   return async (request) => {
     try {
       const response = await client.beta.messages.parse({
-        model: MODEL,
-        max_tokens: 16000,
-        // Opus 5.5 always thinks; effort is the only depth control and defaults to medium.
+        model,
+        max_tokens: 8192,
         output_config: { effort: "medium", format: betaZodOutputFormat(QuizOutput) },
         // A safety-classifier false positive on someone's code retries on Anthropic's recommended model instead of failing.
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
-        system: INSTRUCTIONS,
+        system: instructionsFor(request.project_kind),
         messages: [{ role: "user", content: userContent(request) }],
       });
       if (response.stop_reason === "refusal") return { kind: "refused" };
