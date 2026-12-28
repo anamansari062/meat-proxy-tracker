@@ -161,8 +161,29 @@ public struct ConversationReport {
 
 }
 
+/// macOS TCC-protected user folders (`~/Documents`, `~/Desktop`, `~/Downloads`).
+/// Passive tracking, project listing, and path normalization must never stat or open these folders
+/// so Meatcheck never triggers a suspicious folder-access prompt unless the user explicitly runs Get color back.
+public enum ProtectedFolders {
+    private static let names = ["Documents", "Desktop", "Downloads"]
+
+    public static func isProtected(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        let normalized = URL(fileURLWithPath: path).standardized.path
+        let homePath = URL(fileURLWithPath: home.path).standardized.path
+        return names.contains { name in
+            let folder = homePath + "/" + name
+            return normalized == folder || normalized.hasPrefix(folder + "/")
+        }
+    }
+}
+
 public enum ProjectScope {
-    public static func canonical(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardized.path }
+    public static func canonical(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
+        let standardized = URL(fileURLWithPath: path).standardized.path
+        // Avoid resolving symlinks inside macOS TCC-protected folders so passive chat parsing never triggers TCC prompts.
+        if ProtectedFolders.isProtected(standardized, home: home) { return standardized }
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().standardized.path
+    }
     public static func contains(_ cwd: String, project: String) -> Bool {
         let path = canonical(cwd), root = canonical(project)
         return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")

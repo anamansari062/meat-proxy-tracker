@@ -73,14 +73,64 @@ private struct JuiceSurface: Shape {
 
 struct DetailsView: View {
     @ObservedObject var store: AppStore
+    @Environment(\.colorScheme) private var scheme
+
+    private var headerTitle: String {
+        switch store.selectedTab {
+        case .projects: return "Projects"
+        case .settings: return "Settings"
+        case .setup: return "Welcome"
+        default: return "Get color back"
+        }
+    }
+
     var body: some View {
-        Group {
-            if store.selectedTab == .projects { CodexProjectPickerView(store: store) }
-            else if store.selectedTab == .settings { SettingsView(store: store) }
-            else if store.selectedTab == .setup { SetupView(store: store) }
-            else { QuizView(store: store) }
-        }.padding(22).frame(minWidth: 396, minHeight: 396)
-            .background(Color(nsColor: .windowBackgroundColor))
+        ZStack {
+            WindowVibrancyBackground(material: .windowBackground)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                // Sleek transparent title bar aligned with macOS traffic lights
+                HStack(spacing: 10) {
+                    Spacer().frame(width: 68)
+                    Text(headerTitle)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if store.selectedTab == .settings {
+                        Button { store.showSetup() } label: {
+                            Label("Guide", systemImage: "book")
+                        }
+                        .buttonStyle(MeatGhostButtonStyle())
+                    } else if store.selectedTab == .setup || store.selectedTab == .projects {
+                        Button { store.showSettings() } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                        .buttonStyle(MeatGhostButtonStyle())
+                    } else {
+                        Button { store.showSettings() } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .buttonStyle(MeatGhostButtonStyle())
+                        .help("Settings")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 38)
+
+                Divider().opacity(scheme == .dark ? 0.35 : 0.5)
+
+                Group {
+                    if store.selectedTab == .projects { CodexProjectPickerView(store: store) }
+                    else if store.selectedTab == .settings { SettingsView(store: store) }
+                    else if store.selectedTab == .setup { SetupView(store: store) }
+                    else { QuizView(store: store) }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .frame(minWidth: MeatTheme.windowMinWidth, minHeight: MeatTheme.windowMinHeight)
     }
 }
 
@@ -232,64 +282,93 @@ struct HistoryView: View {
     }
 }
 
-/// Shared status rows: one line per connection with a single action each.
+/// Shared status rows: clean grouped cards for agents and project tracking.
 struct SetupRows: View {
     @ObservedObject var store: AppStore
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AgentPicker(store: store)
-            row(done: store.session != nil, title: "Project",
-                detail: store.session?.projectName ?? "Pick a project you've used with \(store.agentNames).") {
-                Button(store.session == nil ? "Choose…" : "Change…", action: store.chooseProject).disabled(!store.canWrite)
-            }
-        }
-    }
-
-    private func row<Action: View>(done: Bool, title: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? Color.green : Color.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-            Spacer(minLength: 8)
-            action()
-        }
-    }
-}
-
-/// Which coding agents' local chats color the pet. Messages from every selected agent are merged.
-struct AgentPicker: View {
-    @ObservedObject var store: AppStore
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Agents").font(.headline)
-                Spacer()
-                Button(store.sourcesConnected ? "Reconnect" : "Connect", action: store.connectAgents).disabled(!store.canWrite)
-            }
-            ForEach(AgentKind.allCases) { agent in
-                let selected = store.selectedAgents.contains(agent)
-                HStack(alignment: .top, spacing: 10) {
-                    Toggle(isOn: Binding(get: { selected }, set: { store.setAgent(agent, enabled: $0) })) { EmptyView() }
-                        .toggleStyle(.checkbox).labelsHidden()
-                        .disabled(!store.canWrite || (selected && store.selectedAgents.count == 1))
-                        .accessibilityLabel("Use \(agent.title) chats")
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(agent.title).font(.callout.weight(.medium))
-                            if selected {
-                                Circle().fill(store.agentFound(agent) ? Color.green : Color.orange).frame(width: 7, height: 7)
-                                    .accessibilityLabel(store.agentFound(agent) ? "found" : "not found")
-                            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(title: "Project", systemImage: "folder")
+                MeatCard {
+                    HStack(alignment: .center, spacing: 10) {
+                        ZStack {
+                            Circle()
+                                .fill((store.session != nil ? Color.green : Color.secondary).opacity(0.16))
+                                .frame(width: 28, height: 28)
+                            Image(systemName: store.data.followLatestProject ? "sparkles" : "pin.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(store.session != nil ? Color.green : Color.secondary)
                         }
-                        Text(store.agentDetail(agent)).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(store.session?.projectName ?? "Following latest project")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text(projectDetail)
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .lineSpacing(1.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        Spacer(minLength: 8)
+                        if store.data.followLatestProject {
+                            Button("Pin…", action: store.chooseProject)
+                                .buttonStyle(MeatSecondaryButtonStyle(compact: true))
+                                .disabled(!store.canWrite)
+                        } else {
+                            Button("Follow latest") { store.setFollowLatestProject(true) }
+                                .buttonStyle(MeatSecondaryButtonStyle(compact: true))
+                                .disabled(!store.canWrite)
+                        }
                     }
                 }
             }
-            Text("Your messages from every checked agent are combined, newest first. Agents' files are only read, never changed.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            AgentStatusList(store: store)
+        }
+    }
+
+    private var projectDetail: String {
+        if store.data.followLatestProject {
+            return "Auto-follows the project you last chatted in with \(store.agentNames)."
+        }
+        return "Pinned. The pet stays on this folder until you follow your latest project again."
+    }
+}
+
+/// Which coding agents were found on this Mac. Every one found is read automatically; there is nothing to connect.
+struct AgentStatusList: View {
+    @ObservedObject var store: AppStore
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(title: "Coding agents", systemImage: "terminal")
+            MeatCard(padding: 12) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(AgentKind.allCases.enumerated()), id: \.element.id) { index, agent in
+                        let found = store.agentFound(agent)
+                        HStack(alignment: .center, spacing: 10) {
+                            Circle()
+                                .fill(found ? Color.green : Color.secondary.opacity(0.35))
+                                .frame(width: 8, height: 8)
+                                .accessibilityLabel(found ? "found" : "not found")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(agent.title).font(.system(size: 13, weight: .medium))
+                                Text(store.agentDetail(agent))
+                                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                            Spacer(minLength: 6)
+                            StatusPill(text: found ? "Ready" : "Not found", color: found ? Color(red: 0.28, green: 0.64, blue: 0.39) : .secondary)
+                        }
+                        .padding(.vertical, 6)
+                        if index + 1 < AgentKind.allCases.count {
+                            Divider().opacity(0.35)
+                        }
+                    }
+                }
+                Text("Typed messages from every agent found are merged by time. Files are read locally and never modified.")
+                    .font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
         }
     }
 }
@@ -298,7 +377,8 @@ struct AgentBadge: View {
     let agent: AgentKind
     var body: some View {
         Text(agent.title).font(.system(size: 10, weight: .medium))
-            .padding(.horizontal, 6).padding(.vertical, 2)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7).padding(.vertical, 2.5)
             .background(Color.primary.opacity(0.07), in: Capsule())
     }
 }
@@ -308,13 +388,26 @@ struct SetupView: View {
     @ObservedObject var store: AppStore
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Welcome to Meatcheck").font(.title3.weight(.semibold))
-                Text("Your pet shows how involved you are in one project across Codex, Claude Code, and Gemini CLI: green when you're reasoning, orange, then red when you're mostly handing off. Chats are read on this Mac only.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 16) {
+                MeatCard(padding: 16) {
+                    HStack(spacing: 14) {
+                        BuddyFace(mood: store.petMood, juiceLevel: store.petJuiceLevel ?? 0.9)
+                            .scaleEffect(0.76)
+                            .frame(width: 64, height: 60)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Welcome to Meatcheck")
+                                .font(.system(size: 17, weight: .bold))
+                            Text("Your pet shows how involved you are across Codex, Claude Code, and Gemini CLI — green when you're reasoning, orange, then red on autopilot.")
+                                .font(.system(size: 12.5)).foregroundStyle(.secondary).lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
                 SetupRows(store: store)
-                Text("Click the pet any time to see your color. Get color back asks three quick questions about your recent code.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Click the pet anytime to see your color. Get color back asks three quick questions about your recent code.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }.padding(2)
         }
     }
@@ -322,35 +415,153 @@ struct SetupView: View {
 
 struct SettingsView: View {
     @ObservedObject var store: AppStore
+    @State private var apiKeyDraft = ""
+    @State private var apiKeyError: String?
+    @Environment(\.colorScheme) private var scheme
+
+    private let greenTint = Color(red: 0.28, green: 0.64, blue: 0.39)
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Text("Settings").font(.title3.weight(.semibold))
-                    Spacer()
-                    Button("Setup guide", action: store.showSetup).buttonStyle(.link)
-                }
-                if let error = store.storageError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
-                SetupRows(store: store)
-                Toggle("Color from this project's agent chats", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
-                    .disabled(store.session == nil || !store.canWrite)
-                if let error = store.conversationError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
-                if store.codexConnected { Button("Disconnect Codex", action: store.disconnectCodex).buttonStyle(.link) }
-                Divider()
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Get color back").font(.headline)
-                    if store.quizServiceAvailable {
-                        Toggle("Allow sending chat and code excerpts for code checks", isOn: Binding(get: { store.quizSharingAccepted }, set: store.setQuizSharing))
-                            .disabled(!store.canWrite)
-                        Text("Up to 8 recent messages and 5 code excerpts go to Meatcheck's question service (Claude by Anthropic) only when you start a test. No account needed.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(AIQuizError.notConfigured.localizedDescription).font(.callout).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 16) {
+                if let error = store.storageError {
+                    MeatCard {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12.5)).foregroundStyle(.orange).textSelection(.enabled)
                     }
                 }
-                Toggle("Keep pet on top", isOn: Binding(get: { store.data.alwaysOnTop }, set: store.setPin))
-                Text("Colors come from this project's chats with the checked agents, read on this Mac. No screen or clipboard access. Chat and code excerpts leave your Mac only when you start a Get color back test.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+                // Preferences card
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(title: "Tracking", systemImage: "slider.horizontal.3")
+                    MeatCard(padding: 13) {
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Color from this project's chats").font(.system(size: 13, weight: .medium))
+                                Text("Read local transcripts to tint the pet.").font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Toggle("Color from this project's chats", isOn: Binding(get: { store.conversationEnabled }, set: store.setConversationEnabled))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .disabled(store.session == nil || !store.canWrite)
+                        }
+
+                        if let error = store.conversationError {
+                            Text(error).font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled)
+                        }
+
+                        Divider().opacity(0.35)
+
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Keep pet on top").font(.system(size: 13, weight: .medium))
+                                Text("Float above other windows across Spaces.").font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Toggle("Keep pet on top", isOn: Binding(get: { store.data.alwaysOnTop }, set: store.setPin))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
+                    }
+                }
+
+                // Get color back & BYOK card
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        SectionLabel(title: "Get color back", systemImage: "bolt.fill")
+                        Spacer()
+                        if store.usingOwnAPIKey {
+                            StatusPill(text: "Your key", color: greenTint, systemImage: "key.fill")
+                        }
+                    }
+                    MeatCard(padding: 14) {
+                        if store.quizServiceAvailable {
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Allow sending excerpts for tests").font(.system(size: 13, weight: .medium))
+                                    Text("Up to 8 recent messages and 5 code excerpts, only when you start a test.")
+                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 8)
+                                Toggle("Allow sending excerpts for tests", isOn: Binding(get: { store.quizSharingAccepted }, set: store.setQuizSharing))
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                                    .controlSize(.small)
+                                    .disabled(!store.canWrite)
+                            }
+                            Divider().opacity(0.35)
+                        }
+
+                        if let hint = store.ownAPIKeyHint {
+                            HStack(spacing: 10) {
+                                IconBadge(systemName: "key.fill", color: greenTint, size: 30)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("Claude API key saved").font(.system(size: 13, weight: .medium))
+                                    Text("\(hint) · macOS Keychain").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Remove") {
+                                    apiKeyError = store.removeOwnAPIKey()
+                                }
+                                .buttonStyle(MeatSecondaryButtonStyle(compact: true))
+                            }
+                            Text("Sent only to Anthropic, straight from this Mac, when you start a test. Meatcheck has no servers and makes no other network calls.")
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(1.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Get color back uses your own Claude API key. Your key stays in this Mac's Keychain and is sent only to Anthropic when you start a test. Meatcheck has no servers and makes no other network calls.")
+                                .font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(1.5)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            HStack(spacing: 8) {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "key")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                    SecureField("Claude API key (sk-ant-…)", text: $apiKeyDraft)
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 12.5))
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color.primary.opacity(scheme == .dark ? 0.06 : 0.05))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                                )
+
+                                Button("Save key") {
+                                    let error = store.saveOwnAPIKey(apiKeyDraft)
+                                    apiKeyError = error
+                                    if error == nil { apiKeyDraft = "" }
+                                }
+                                .buttonStyle(MeatPrimaryButtonStyle(tint: greenTint))
+                                .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            Text("Optional. Stored encrypted in macOS Keychain on this Mac and never sent to Meatcheck.")
+                                .font(.system(size: 11)).foregroundStyle(.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if let apiKeyError {
+                            Text(apiKeyError).font(.system(size: 12)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                SetupRows(store: store)
+
+                Text("Local colors never leave your Mac. No screen recording, clipboard monitoring, or telemetry.")
+                    .font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }.padding(2)
         }
     }
@@ -359,58 +570,184 @@ struct SettingsView: View {
 struct CodexProjectPickerView: View {
     @ObservedObject var store: AppStore
     @State private var search = ""
+    @Environment(\.colorScheme) private var scheme
+
     private var matches: [CodexProject] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.codexProjects.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.path.localizedCaseInsensitiveContains(query) }
     }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Choose project").font(.title3.weight(.semibold))
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Choose project").font(.system(size: 19, weight: .bold))
+                    Text("Pin your pet to one folder, or follow your latest chat.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
                 Spacer()
-                Button { Task { await store.refreshCodexProjects() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh projects").disabled(store.loadingProjects || store.choosingProject)
-            }
-            if store.codexProjects.count > 6 || !search.isEmpty {
-                TextField("Search projects", text: $search).textFieldStyle(.roundedBorder)
-            }
-            if store.loadingProjects { ProgressView("Reading projects…").controlSize(.small) }
-            if let error = store.projectListError { Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(matches) { project in
-                        Button { Task { await store.selectCodexProject(project) } } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: project.available ? "folder" : "icloud.slash").foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(project.label).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                                    if project.label != project.name {
-                                        Text((project.path as NSString).abbreviatingWithTildeInPath)
-                                            .font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                                    }
-                                    if project.folderCount > 1 {
-                                        Text("Tracks this workspace only.").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    if !project.available { Text("Unavailable on this Mac").font(.caption).foregroundStyle(.secondary) }
-                                    if store.selectedAgents.count > 1 {
-                                        HStack(spacing: 4) { ForEach(project.agents.sorted()) { AgentBadge(agent: $0) } }
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                if store.session?.projectPath == project.path { Image(systemName: "checkmark").foregroundStyle(.green) }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
-                        }.buttonStyle(.plain).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
-                            .disabled(!project.available || store.choosingProject)
-                            .accessibilityLabel("Track \(project.label)\(project.available ? "" : ", not on this Mac")")
+                if !store.data.followLatestProject {
+                    Button {
+                        store.setFollowLatestProject(true); store.onProjectChosen?()
+                    } label: {
+                        Label("Follow latest", systemImage: "sparkles")
                     }
-                    if matches.isEmpty && !store.loadingProjects && store.projectListError == nil {
-                        Text(search.isEmpty ? "No projects yet. Chat in a project with \(store.agentNames), then refresh." : "No matching projects.")
-                            .font(.callout).foregroundStyle(.secondary).padding(.vertical, 20)
+                    .buttonStyle(MeatSecondaryButtonStyle(compact: true))
+                }
+                Button { Task { await store.refreshCodexProjects() } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(MeatSecondaryButtonStyle(compact: true))
+                .help("Refresh projects")
+                .disabled(store.loadingProjects || store.choosingProject)
+            }
+
+            if store.codexProjects.count > 4 || !search.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    TextField("Search projects…", text: $search)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                    if !search.isEmpty {
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(scheme == .dark ? 0.06 : 0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+                )
             }
-            Text("Projects come from the checked agents' saved lists. Choosing one colors your pet from that folder's chats only. Code questions need a Git repository.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.task { await store.refreshCodexProjects() }
+
+            if store.loadingProjects {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Reading projects…").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                }
+            }
+            if let error = store.projectListError {
+                MeatCard(padding: 11) {
+                    Text(error).font(.system(size: 12)).foregroundStyle(.orange).textSelection(.enabled)
+                }
+            }
+
+            ScrollView {
+                LazyVStack(spacing: 7) {
+                    ForEach(matches) { project in
+                        ProjectRowButton(
+                            project: project,
+                            available: store.isProjectAvailable(project),
+                            isCurrent: store.session?.projectPath == project.path,
+                            showAgents: store.detectedAgents.count > 1,
+                            disabled: !store.isProjectAvailable(project) || store.choosingProject
+                        ) {
+                            Task { await store.selectCodexProject(project) }
+                        }
+                    }
+                    if matches.isEmpty && !store.loadingProjects && store.projectListError == nil {
+                        MeatCard(padding: 18) {
+                            Text(search.isEmpty ? "No projects yet. Chat in a project with \(store.agentNames), then refresh." : "No matching projects.")
+                                .font(.system(size: 13)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Text("Choosing a project pins your pet to that folder until you switch back to following your latest chat. Code checks require a Git repository.")
+                .font(.system(size: 11)).foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .task { await store.refreshCodexProjects() }
+    }
+}
+
+private struct ProjectRowButton: View {
+    let project: CodexProject
+    let available: Bool
+    let isCurrent: Bool
+    let showAgents: Bool
+    let disabled: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    private let greenTint = Color(red: 0.28, green: 0.64, blue: 0.39)
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isCurrent ? greenTint.opacity(0.16) : Color.primary.opacity(scheme == .dark ? 0.08 : 0.06))
+                        .frame(width: 32, height: 32)
+                    Image(systemName: available ? "folder.fill" : "icloud.slash")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(isCurrent ? greenTint : .secondary)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(project.label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(available ? .primary : .secondary)
+                    if project.label != project.name {
+                        Text((project.path as NSString).abbreviatingWithTildeInPath)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if project.folderCount > 1 {
+                        Text("Tracks this workspace only.").font(.system(size: 11)).foregroundStyle(.tertiary)
+                    }
+                    if !available {
+                        Text("Unavailable on this Mac").font(.system(size: 11)).foregroundStyle(.orange)
+                    }
+                    if showAgents {
+                        HStack(spacing: 4) {
+                            ForEach(project.agents.sorted()) { AgentBadge(agent: $0) }
+                        }
+                        .padding(.top, 1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if isCurrent {
+                    StatusPill(text: "Active", color: greenTint, systemImage: "checkmark")
+                } else if hovering && available {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isCurrent
+                      ? greenTint.opacity(scheme == .dark ? 0.12 : 0.08)
+                      : Color.primary.opacity(hovering && !disabled ? (scheme == .dark ? 0.08 : 0.06) : (scheme == .dark ? 0.045 : 0.03)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(isCurrent ? greenTint.opacity(0.45) : Color.primary.opacity(hovering && !disabled ? 0.13 : 0.07), lineWidth: isCurrent ? 1.1 : 0.75)
+        )
+        .disabled(disabled)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Track \(project.label)\(available ? "" : ", not on this Mac")")
     }
 }

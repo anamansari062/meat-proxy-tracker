@@ -17,7 +17,7 @@ final class BuddyPanel: NSPanel {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     let store = AppStore()
     private var panel: BuddyPanel!
     private var details: NSWindow?
@@ -46,11 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.setFrameOrigin(NSPoint(x: area.maxX - 154, y: area.minY + 28))
         }
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame.insetBy(dx: 20, dy: 20)) }) { panel.center() }
-        summary.behavior = .semitransient; summary.animates = false
-        summary.contentViewController = NSHostingController(rootView: PetSummaryView(store: store, showDetails: { [weak self] tab in self?.showDetails(tab) }))
+        summary.behavior = .semitransient; summary.animates = false; summary.delegate = self
+        let summaryHost = NSHostingController(rootView: PetSummaryView(store: store, showDetails: { [weak self] tab in self?.showDetails(tab) }))
+        // The popover follows the view's size, so it grows when the test expands inline.
+        summaryHost.sizingOptions = [.preferredContentSize]
+        summary.contentViewController = summaryHost
         panel.orderFrontRegardless()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "Meatcheck")
+        statusItem.button?.image = Self.menuBarIcon()
         statusItem.button?.toolTip = "Meatcheck — show or hide your desktop buddy"
         statusItem.button?.target = self; statusItem.button?.action = #selector(statusClicked)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -91,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 precondition(store.conversation?.complete == true, "Chat history incomplete")
                 precondition(store.conversation?.mood == .driving, "Fixture reasoning not detected")
+                store.pause()
                 precondition(store.mood == .paused, "Pause must override conversation color")
                 if let id = store.conversation?.messages.first?.id {
                     store.excludeConversationMessage(id)
@@ -120,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showDetails(.evidence)
             precondition(details?.contentView != nil, "Evidence window missing")
             let restored = AppStore()
-            precondition(restored.paused, "Restored capture must start paused")
+            precondition(restored.paused, "A restored store stays paused until its timers start")
             precondition(restored.session?.isReviewed(change) == true, "Review did not persist")
             precondition(restored.session?.answeredCheckCount ?? 0 > 0, "Explanation did not persist")
             if ProcessInfo.processInfo.arguments.contains("--chat-smoke-test") {
@@ -150,9 +154,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func chooseProject() { summary.performClose(nil); store.chooseProject() }
     @objc private func toggleCapture() { store.paused ? store.resume() : store.pause() }
     @objc private func endCurrentSession() { summary.performClose(nil); store.endSession() }
+    @objc private func toggleFollow() { store.setFollowLatestProject(!store.data.followLatestProject) }
     @objc private func togglePin() { store.setPin(!store.data.alwaysOnTop) }
     @objc private func showEvidence() { showDetails(.evidence) }
-    @objc private func showQuiz() { showDetails(.quiz) }
+    @objc private func showQuiz() { store.showQuizInline() }
     @objc private func showReview() { showDetails(.review) }
     @objc private func showCheck() { store.requestCheck(); showDetails(.checks) }
     @objc private func showPreview() {
@@ -160,6 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !summary.isShown { toggleSummary() }
     }
     @objc private func exitPreview() { store.endPreview() }
+    func popoverDidClose(_ notification: Notification) { store.popoverClosed() }
+    /// Detaching would leave an empty window behind; a test in progress stays in the popover.
+    func popoverShouldDetach(_ popover: NSPopover) -> Bool { false }
     private func resizeSummary() {
         guard summary.isShown, let hosted = summary.contentViewController?.view else { return }
         hosted.layoutSubtreeIfNeeded()
@@ -182,7 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             add(store.paused ? "Resume capture" : "Pause capture", #selector(toggleCapture))
         }
         menu.addItem(.separator())
-        add("Projects…", #selector(chooseProject))
+        let follow = NSMenuItem(title: "Follow latest project", action: #selector(toggleFollow), keyEquivalent: "")
+        follow.target = self; follow.state = store.data.followLatestProject ? .on : .off; menu.addItem(follow)
+        add("Pin a project…", #selector(chooseProject))
         add("Setup guide…", #selector(showSetup))
         add("Settings…", #selector(showSettings))
         let pin = NSMenuItem(title: "Keep on top", action: #selector(togglePin), keyEquivalent: "")
@@ -201,13 +211,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if panel.isVisible { hideBuddy() } else { showBuddy() }
     }
 
+    /// The pet from the app icon as a menu bar silhouette: body and feet filled, eyes and mouth cut out.
+    /// A template image, so macOS tints it for light and dark menu bars.
+    static func menuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            // Same shapes as scripts/make-icon.swift, cropped from its 512-point canvas.
+            let crop = NSRect(x: 105, y: 100, width: 302, height: 302)
+            let scale = rect.width / crop.width
+            let transform = NSAffineTransform()
+            transform.scale(by: scale); transform.translateX(by: -crop.minX, yBy: -crop.minY)
+            transform.concat()
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 113, y: 126, width: 286, height: 264), xRadius: 103, yRadius: 103).fill()
+            for x in [166, 303] { NSBezierPath(roundedRect: NSRect(x: x, y: 104, width: 42, height: 71), xRadius: 21, yRadius: 21).fill() }
+            NSGraphicsContext.current?.compositingOperation = .clear
+            for x in [193, 281] { NSBezierPath(roundedRect: NSRect(x: x, y: 248, width: 31, height: 50), xRadius: 15.5, yRadius: 15.5).fill() }
+            NSBezierPath(roundedRect: NSRect(x: 234, y: 196, width: 46, height: 16), xRadius: 8, yRadius: 8).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Meatcheck"
+        return image
+    }
+
     func showDetails(_ tab: DetailTab) {
+        // Get color back opens inside the pet's popover instead of a window.
+        if tab == .quiz {
+            details?.close()
+            store.quizExpanded = true
+            if !summary.isShown { toggleSummary() }
+            return
+        }
         summary.performClose(nil)
         store.selectedTab = tab
         if details == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 540), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "Meatcheck"; window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 440, height: 440); window.setFrameAutosaveName("MeatcheckSimpleWindow")
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 560),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Meatcheck"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: MeatTheme.windowMinWidth, height: MeatTheme.windowMinHeight)
+            window.setFrameAutosaveName("MeatcheckSimpleWindow")
             window.contentView = NSHostingView(rootView: DetailsView(store: store))
             window.center(); details = window
         }

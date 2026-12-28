@@ -167,11 +167,38 @@ public enum AgentProjectCatalog {
     private static func project(_ raw: String, agent: AgentKind, home: URL) -> AgentProject? {
         guard raw.hasPrefix("/"), !raw.contains("\0"), raw.count < 4096 else { return nil }
         let path = ProjectScope.canonical(raw)
-        let homePath = ProjectScope.canonical(home.path)
-        guard path != "/", path != homePath, !path.hasPrefix(homePath + "/."), !path.hasPrefix(homePath + "/Library/") else { return nil }
+        guard isListable(path, home: home) else { return nil }
         var result = AgentProject(projectID: agent.rawValue + ":" + path, name: URL(fileURLWithPath: path).lastPathComponent, path: path)
         result.agents = [agent]
         return result
+    }
+    /// Agents' own folders, including Codex's worktree copies of real repositories. Never projects.
+    static let agentFolders = [".codex", ".claude", ".gemini"]
+    /// Not the home folder itself, `~/Library`, or an agent's own folder. Inside other hidden home folders
+    /// (such as T3 Code's `~/.t3/scratch`), only Git repositories count, so throwaway scratch chats stay out. Expects a canonical path.
+    static func isListable(_ path: String, home: URL) -> Bool {
+        let homePath = ProjectScope.canonical(home.path)
+        guard path != "/", path != homePath, !path.hasPrefix(homePath + "/Library/") else { return false }
+        guard path.hasPrefix(homePath + "/.") else { return true }
+        let relative = path.dropFirst(homePath.count + 1)
+        if agentFolders.contains(where: { relative == $0 || relative.hasPrefix($0 + "/") }) { return false }
+        return isInsideRepository(path, stoppingAt: homePath)
+    }
+    static func isInsideRepository(_ path: String, stoppingAt stop: String) -> Bool {
+        var folder = URL(fileURLWithPath: path)
+        while folder.path != "/" && folder.path != stop {
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) { return true }
+            folder.deleteLastPathComponent()
+        }
+        return false
+    }
+    /// Projects you chatted in recently, newest first, for folders no agent saved in its project list.
+    public static func recent(_ activity: [RecentActivity]) -> [AgentProject] {
+        activity.map { item in
+            var project = AgentProject(projectID: "recent:" + item.path, name: URL(fileURLWithPath: item.path).lastPathComponent, path: item.path)
+            project.agents = item.agents
+            return project
+        }
     }
     /// One row per folder. Earlier lists win the name and order (Codex first); agents are combined.
     public static func merge(_ lists: [[AgentProject]]) -> [AgentProject] {

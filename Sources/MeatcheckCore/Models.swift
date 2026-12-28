@@ -129,17 +129,19 @@ public struct AppData: Codable {
     public var codexDirectory: String?
     public var reminderMinutes = 20
     public var alwaysOnTop = true
-    /// The person agreed to send bounded chat and code excerpts to Meatcheck's question service.
+    /// The person agreed to send bounded chat and code excerpts to make a test.
     public var quizSharingAccepted = false
     public var quizRecords: [QuizRecord] = []
     public var enabledConversationProjects: Set<String> = []
     public var excludedConversationMessages: Set<String> = []
-    /// Agents whose local chats color the pet. Older history files default to Codex only.
-    public var selectedAgents: Set<AgentKind> = [.codex]
+    /// The pet tracks whichever project you last chatted in. Choosing a project by hand turns this off.
+    public var followLatestProject = true
+    /// Project kinds the person chose by hand, by project path. Projects not listed use the detected kind.
+    public var projectKinds: [String: ProjectKind] = [:]
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, sessions, activeSessionID, codexDirectory, reminderMinutes, alwaysOnTop
-        case enabledConversationProjects, excludedConversationMessages, quizRecords, quizSharingAccepted, selectedAgents
+        case enabledConversationProjects, excludedConversationMessages, quizRecords, quizSharingAccepted, followLatestProject, projectKinds
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -154,9 +156,11 @@ public struct AppData: Codable {
         alwaysOnTop = try values.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? true
         enabledConversationProjects = try values.decodeIfPresent(Set<String>.self, forKey: .enabledConversationProjects) ?? []
         excludedConversationMessages = try values.decodeIfPresent(Set<String>.self, forKey: .excludedConversationMessages) ?? []
-        // Unknown agent names from a newer build are dropped rather than failing the whole history file.
-        let agents = Set((try? values.decodeIfPresent([String].self, forKey: .selectedAgents))??.compactMap(AgentKind.init(rawValue:)) ?? [])
-        selectedAgents = agents.isEmpty ? [.codex] : agents
+        // Older files (which stored an agent selection instead) start following the latest project.
+        followLatestProject = try values.decodeIfPresent(Bool.self, forKey: .followLatestProject) ?? true
+        // Unknown kinds from a newer version are dropped rather than failing the whole file.
+        let kinds = try values.decodeIfPresent([String: String].self, forKey: .projectKinds) ?? [:]
+        projectKinds = kinds.compactMapValues(ProjectKind.init(rawValue:))
     }
 }
 

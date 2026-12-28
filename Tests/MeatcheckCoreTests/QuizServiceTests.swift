@@ -33,11 +33,6 @@ final class QuizServiceTests: XCTestCase {
                       chats: [QuizChatExcerpt(id: "one", text: "Why stop retries after three?")],
                       code: [QuizCodeExcerpt(path: "retry.py", text: code)], createdAt: Date())
     }
-    func service(token: String? = "app-token") -> HostedQuizService {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [StubQuizProtocol.self]
-        return HostedQuizService(configuration: QuizServiceConfiguration(endpoint: "https://quiz.example/v1/quiz", token: token)!, session: URLSession(configuration: configuration))
-    }
     func quizBody(model: String = "claude-opus-5-5", insufficient: Bool = false) throws -> Data {
         let questions: [[String: Any]] = (1...3).map { n in
             ["prompt": "Question \(n): what happens after three attempts?", "source_path": "retry.py", "source_excerpt": "if attempts >= 3:\n        return False",
@@ -47,52 +42,101 @@ final class QuizServiceTests: XCTestCase {
         return try JSONSerialization.data(withJSONObject: ["topic": "Retry limit", "insufficient_context": insufficient, "questions": insufficient ? [] : questions, "model": model])
     }
 
-    func testSendsOnlyTheBoundedContextWithTheAppToken() async throws {
-        StubQuizProtocol.status = 200; StubQuizProtocol.body = try quizBody()
-        let quiz = try await service().generate(context: context())
-        XCTAssertEqual(quiz.questions.count, 3); XCTAssertEqual(quiz.model, "claude-opus-5-5")
-        let request = try XCTUnwrap(StubQuizProtocol.lastRequest)
-        XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer app-token")
-        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(StubQuizProtocol.lastBody)) as? [String: Any])
-        XCTAssertEqual(Set(sent.keys), ["project", "user_messages", "code"], "The service rejects any other field")
-        XCTAssertFalse(String(decoding: StubQuizProtocol.lastBody!, as: UTF8.self).contains("/Users/someone"), "Full paths never leave the Mac")
+    func directService(apiKey: String = "sk-ant-api03-test-key-1234567890", endpoint: URL = DirectAnthropicQuizService.defaultEndpoint) -> DirectAnthropicQuizService {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubQuizProtocol.self]
+        return DirectAnthropicQuizService(apiKey: apiKey, endpoint: endpoint, session: URLSession(configuration: configuration))
     }
 
-    func testStatusCodesMapToClearErrors() async throws {
-        func failure(_ status: Int, _ body: [String: Any] = [:]) async throws -> AIQuizError? {
-            StubQuizProtocol.status = status; StubQuizProtocol.body = try JSONSerialization.data(withJSONObject: body)
-            do { _ = try await service().generate(context: context()); return nil } catch let error as AIQuizError { return error }
+    func anthropicEnvelope(quizJSON: Data, model: String = "claude-sonnet-5-5", stopReason: String = "end_turn") throws -> Data {
+        let jsonString = String(decoding: quizJSON, as: UTF8.self)
+        let envelope: [String: Any] = [
+            "model": model,
+            "stop_reason": stopReason,
+            "content": [
+                ["type": "thinking", "thinking": "Checking code excerpts..."],
+                ["type": "text", "text": jsonString],
+            ],
+        ]
+        return try JSONSerialization.data(withJSONObject: envelope)
+    }
+
+    func testDirectAnthropicServiceCallsAnthropicDirectlyAndValidatesLocally() async throws {
+        StubQuizProtocol.status = 200
+        StubQuizProtocol.body = try anthropicEnvelope(quizJSON: try quizBody(model: "claude-sonnet-5-5"))
+        let quiz = try await directService().generate(context: context())
+        XCTAssertEqual(quiz.questions.count, 3)
+        XCTAssertEqual(quiz.model, "claude-sonnet-5-5")
+
+        let request = try XCTUnwrap(StubQuizProtocol.lastRequest)
+        XCTAssertEqual(request.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "sk-ant-api03-test-key-1234567890")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), "2026-10-21")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(StubQuizProtocol.lastBody)) as? [String: Any])
+        XCTAssertEqual(sent["model"] as? String, "claude-sonnet-5-5")
+        XCTAssertFalse(String(decoding: StubQuizProtocol.lastBody!, as: UTF8.self).contains("/Users/someone"))
+    }
+
+    func testDirectAnthropicServiceHandlesErrorsAndRefusesInsecureHTTP() async throws {
+        StubQuizProtocol.status = 401; StubQuizProtocol.body = Data("{}".utf8)
+        do { _ = try await directService().generate(context: context()); XCTFail("Expected invalidAPIKey") }
+        catch AIQuizError.invalidAPIKey {}
+
+        for status in [429, 503, 529] {
+            StubQuizProtocol.status = status; StubQuizProtocol.body = Data("{}".utf8)
+            do { _ = try await directService().generate(context: context()); XCTFail("Expected busy for \(status)") }
+            catch AIQuizError.busy {}
         }
-        for status in [429, 503] { guard case .busy? = try await failure(status) else { return XCTFail("\(status) should be busy") } }
-        guard case .connection? = try await failure(401) else { return XCTFail("401") }
-        guard case .context? = try await failure(400) else { return XCTFail("400") }
-        guard case .context? = try await failure(422) else { return XCTFail("422") }
-        guard case .invalidQuestions? = try await failure(502, ["error": "invalid_questions"]) else { return XCTFail("502 invalid") }
-        guard case .interrupted? = try await failure(502, ["error": "incomplete"]) else { return XCTFail("502 incomplete") }
-        StubQuizProtocol.status = 200; StubQuizProtocol.body = try quizBody(insufficient: true)
-        do { _ = try await service().generate(context: context()); XCTFail("Insufficient context must not make a quiz") }
-        catch AIQuizError.context(let message) { XCTAssertTrue(message.contains("enough recent code")) }
+        StubQuizProtocol.status = 400; StubQuizProtocol.body = Data("{}".utf8)
+        do { _ = try await directService().generate(context: context()); XCTFail("Expected context error for 400") }
+        catch AIQuizError.context {}
+        StubQuizProtocol.status = 500; StubQuizProtocol.body = Data("{}".utf8)
+        do { _ = try await directService().generate(context: context()); XCTFail("Expected interrupted for 500") }
+        catch AIQuizError.interrupted {}
+
+        StubQuizProtocol.status = 200
+        StubQuizProtocol.body = try anthropicEnvelope(quizJSON: try quizBody(), stopReason: "refusal")
+        do { _ = try await directService().generate(context: context()); XCTFail("Expected context error on refusal") }
+        catch AIQuizError.context {}
+
+        StubQuizProtocol.status = 200
+        StubQuizProtocol.body = try anthropicEnvelope(quizJSON: try quizBody(insufficient: true))
+        do { _ = try await directService().generate(context: context()); XCTFail("Expected context error on insufficient") }
+        catch AIQuizError.context {}
+
+        do {
+            _ = try await directService(endpoint: URL(string: "http://api.anthropic.com/v1/messages")!).generate(context: context())
+            XCTFail("Must never send user API key over plain HTTP")
+        } catch AIQuizError.connection {}
+    }
+
+    func testAnthropicAPIKeyValidationAndMemoryStore() throws {
+        XCTAssertThrowsError(try AnthropicAPIKey.normalize("   "))
+        XCTAssertThrowsError(try AnthropicAPIKey.normalize("sk-openai-12345678901234567890"))
+        XCTAssertThrowsError(try AnthropicAPIKey.normalize("sk-ant-short"))
+        XCTAssertThrowsError(try AnthropicAPIKey.normalize("sk-ant-api03-has space-123456"))
+
+        let key = try AnthropicAPIKey.normalize("  sk-ant-api03-validkey1234567890  ")
+        XCTAssertEqual(key, "sk-ant-api03-validkey1234567890")
+        XCTAssertEqual(AnthropicAPIKey.mask(key), "sk-ant-…7890")
+        XCTAssertFalse(AnthropicAPIKey.mask(key).contains("validkey"))
+
+        let store = MemoryAPIKeyStore()
+        XCTAssertNil(store.load())
+        try store.save(key)
+        XCTAssertEqual(store.load(), key)
+        try store.delete()
+        XCTAssertNil(store.load())
     }
 
     func testReturnedQuestionsAreStillGroundedLocally() async throws {
         var object = try JSONSerialization.jsonObject(with: quizBody()) as! [String: Any]
         var questions = object["questions"] as! [[String: Any]]
         questions[0]["source_excerpt"] = "code the service invented"; object["questions"] = questions
-        StubQuizProtocol.status = 200; StubQuizProtocol.body = try JSONSerialization.data(withJSONObject: object)
-        do { _ = try await service().generate(context: context()); XCTFail("Ungrounded question accepted") }
+        StubQuizProtocol.status = 200; StubQuizProtocol.body = try anthropicEnvelope(quizJSON: JSONSerialization.data(withJSONObject: object))
+        do { _ = try await directService().generate(context: context()); XCTFail("Ungrounded question accepted") }
         catch AIQuizError.invalidQuestions {}
-    }
-
-    func testConfigurationRequiresHTTPSExceptOnThisMac() {
-        XCTAssertNotNil(QuizServiceConfiguration(endpoint: "https://quiz.example/v1/quiz", token: nil))
-        XCTAssertNotNil(QuizServiceConfiguration(endpoint: "http://127.0.0.1:8787/v1/quiz", token: nil))
-        XCTAssertNil(QuizServiceConfiguration(endpoint: "http://quiz.example/v1/quiz", token: nil))
-        XCTAssertNil(QuizServiceConfiguration(endpoint: "https://user:pass@quiz.example/v1/quiz", token: nil))
-        XCTAssertNil(QuizServiceConfiguration(endpoint: nil, token: "t"))
-        XCTAssertNil(QuizServiceConfiguration(endpoint: "https://quiz.example/v1/quiz", token: "  ")?.token)
-        let env = QuizServiceConfiguration.load(bundle: Bundle(for: QuizServiceTests.self), environment: ["MEATCHECK_QUIZ_URL": "https://dev.example/v1/quiz", "MEATCHECK_QUIZ_TOKEN": "dev"])
-        XCTAssertEqual(env?.endpoint.absoluteString, "https://dev.example/v1/quiz"); XCTAssertEqual(env?.token, "dev")
     }
 
     /// Contract with `proxy/`: the largest request the app can build is exactly the shared fixture the proxy tests accept.
